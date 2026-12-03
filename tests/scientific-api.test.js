@@ -289,7 +289,7 @@ test("scientific PostgREST only uses the server key with explicit ownership and 
   await cloud.patch({ workspace_hash: workspace, id: "c".repeat(64), revision: 7 }, { status: "cancelled" });
   assert.equal(requests[0][0].pathname, "/rest/v1/zntx_scientific_jobs");
   assert.equal(requests[0][0].searchParams.get("workspace_hash"), "eq." + workspace);
-  assert.equal(requests[0][0].searchParams.get("project_id"), 'eq."research-a"');
+  assert.equal(requests[0][0].searchParams.get("project_id"), "eq.research-a");
   assert.equal(requests[1][0].searchParams.get("revision"), "eq.7");
   assert.equal(requests[1][1].headers["X-Workspace-Token"], undefined);
   assert.equal(JSON.parse(requests[1][1].body).revision, 8);

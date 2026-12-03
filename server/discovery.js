@@ -1,5 +1,6 @@
 import express from "express";
 import { crossrefPaper, europePaper } from "./research.js";
+import { createEuropePmcTransport, EUROPE_PMC_REST } from "./europe-pmc.js";
 
 const stopWords = new Set(
   "a an and are as at be by for from how in is it of on or that the this to was were what which with does do study research review paper papers".split(
@@ -219,7 +220,7 @@ const clean = (text) =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-export function parseOpenFullText(xml, pmcid) {
+export function parseOpenFullText(xml, pmcid, { requireIdentity = false } = {}) {
   const root = xmlTree(xml);
   const article = findAll(root, "article")[0];
   if (!article)
@@ -233,6 +234,8 @@ export function parseOpenFullText(xml, pmcid) {
   const sourcePmc = articleIds.find((node) =>
     ["pmc", "pmcid"].includes(node.attrs["pub-id-type"]),
   );
+  if (requireIdentity && !sourcePmc)
+    throw new DiscoveryError("The open-access article did not declare a matching PMC identifier.", "SOURCE_ID_MISMATCH");
   if (
     sourcePmc &&
     `PMC${clean(nodeText(sourcePmc)).replace(/^PMC/i, "")}` !== pmcid
@@ -354,16 +357,22 @@ export function createDiscoveryRouter({
   maxBytes = 8000000,
   cacheTtlMs = 300000,
   maxCacheEntries = 40,
+  articleCacheBytes = 24 * 1024 * 1024,
+  articleCacheTtlMs = 600_000,
+  europePmcOptions = {},
 } = {}) {
   const router = express.Router();
   const cache = new Map();
   const pending = new Map();
-  async function upstream(url, { xml = false, asBytes = false } = {}) {
+  const articleCache = new Map();
+  let articleBytes = 0;
+  const europePmc = createEuropePmcTransport({ fetchImpl, totalMs: timeoutMs, maximum: maxBytes, ...europePmcOptions });
+  async function crossrefMetadata(url) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await fetchImpl(url, {
           headers: {
-            Accept: xml ? "application/xml" : "application/json",
+            Accept: "application/json",
             "User-Agent": "scrapeTx/0.2 (public evidence discovery)",
           },
           signal: AbortSignal.timeout(timeoutMs),
@@ -371,12 +380,6 @@ export function createDiscoveryRouter({
         });
         if (!response.ok) {
           await response.body?.cancel();
-          if (xml && [403, 404].includes(response.status))
-            throw new DiscoveryError(
-              "Open-access XML is unavailable for this PMC record.",
-              "FULLTEXT_NOT_AVAILABLE",
-              404,
-            );
           const retryAfter = Number(response.headers.get("retry-after"));
           if (
             attempt === 0 &&
@@ -409,7 +412,6 @@ export function createDiscoveryRouter({
           );
         let length = 0;
         let body = "";
-        const bytes = [];
         const decoder = new TextDecoder();
         while (true) {
           const chunk = await reader.read();
@@ -423,12 +425,9 @@ export function createDiscoveryRouter({
               413,
             );
           }
-          if (asBytes) bytes.push(chunk.value);
-          else body += decoder.decode(chunk.value, { stream: true });
+          body += decoder.decode(chunk.value, { stream: true });
         }
-        if (asBytes) return Buffer.concat(bytes, length);
         body += decoder.decode();
-        if (xml) return body;
         try {
           return JSON.parse(body);
         } catch {
@@ -485,7 +484,7 @@ export function createDiscoveryRouter({
         name: "Europe PMC",
         url: "https://europepmc.org/",
         endpoint: makeUrl(
-          "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+          EUROPE_PMC_REST + "/search",
           { query: recent ? `(${query}) AND FIRST_PDATE:[${since} TO ${today}]` : query, format: "json", resultType: "core", pageSize: 40 },
         ),
         normalize(data) {
@@ -506,9 +505,13 @@ export function createDiscoveryRouter({
       },
     ];
     const fetched = await Promise.allSettled(
-      providers.map(async (provider) =>
-        provider.normalize(await upstream(provider.endpoint)),
-      ),
+      providers.map(async (provider) => {
+        if (provider.id === "europepmc") {
+          const { data, retrieval } = await europePmc(provider.endpoint);
+          return { ...provider.normalize(data), retrieval };
+        }
+        return provider.normalize(await crossrefMetadata(provider.endpoint));
+      }),
     );
     const sources = fetched.map((result, index) => ({
       id: providers[index].id,
@@ -518,8 +521,8 @@ export function createDiscoveryRouter({
       returned: result.status === "fulfilled" ? result.value.papers.length : 0,
       total: result.status === "fulfilled" ? result.value.total : null,
       ...(result.status === "rejected"
-        ? { error: result.reason.message, code: result.reason.code }
-        : {}),
+        ? { error: result.reason.message, code: result.reason.code, retryable: !!result.reason.retryable, attempts: result.reason.attempts || [] }
+        : result.value.retrieval ? { retrieval: result.value.retrieval } : {}),
     }));
     const records = fetched.flatMap((result) =>
       result.status === "fulfilled" ? result.value.papers : [],
@@ -582,7 +585,7 @@ export function createDiscoveryRouter({
         operation()
           .then((data) => {
             // Retry partial searches on the next user request rather than caching outages.
-            if (!data.partial && (!Buffer.isBuffer(data) || data.length <= 512 * 1024)) {
+            if (!data.partial) {
               cache.delete(key);
               cache.set(key, { time: Date.now(), data });
               while (cache.size > maxCacheEntries)
@@ -600,6 +603,7 @@ export function createDiscoveryRouter({
       error: error.message || "Discovery failed.",
       code: error.code || "PROVIDER_UNAVAILABLE",
       ...(error.sources ? { sources: error.sources } : {}),
+      ...(error.source ? { source: error.source, retryable: !!error.retryable, attempts: error.attempts || [], retryAfterMs: error.retryAfterMs ?? null } : {}),
     });
   router.get("/search", async (req, res) => {
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
@@ -626,26 +630,50 @@ export function createDiscoveryRouter({
         code: "INVALID_PMCID",
       });
     try {
-      res.json(
-        await cached(`fulltext:${pmcid}`, async () =>
-          parseOpenFullText(
-            (await router.openArticleXml(pmcid)).toString("utf8"),
-            pmcid,
-          ),
-        ),
-      );
+      const record = await article(pmcid);
+      res.json({ ...record.parsed, retrieval: record.retrieval });
     } catch (error) {
       fail(res, error);
     }
   });
-  router.openArticleXml = (pmcid) => {
+  function article(pmcid) {
     if (!/^PMC\d{1,12}$/.test(pmcid))
       throw new DiscoveryError("Provide a valid PMC identifier.", "INVALID_PMCID", 400);
-    return cached("fulltext-xml:" + pmcid, () => upstream(
-      "https://www.ebi.ac.uk/europepmc/webservices/rest/" + pmcid + "/fullTextXML",
-      { xml: true, asBytes: true },
-    ));
-  };
+    const existing = articleCache.get(pmcid);
+    if (existing) {
+      articleCache.delete(pmcid);
+      if (Date.now() < existing.expires) {
+        articleCache.set(pmcid, existing);
+        return Promise.resolve({ ...existing, retrieval: { ...existing.retrieval, cache: "hit" } });
+      }
+      articleBytes -= existing.size;
+    }
+    const key = "article:" + pmcid;
+    if (pending.has(key)) return pending.get(key);
+    if (pending.size >= 15) throw new DiscoveryError("Too many discovery requests are running. Try again shortly.", "SERVER_BUSY", 503);
+    const work = (async () => {
+      const { data: bytes, retrieval } = await europePmc(EUROPE_PMC_REST + "/" + pmcid + "/fullTextXML", { xml: true });
+      let parsed;
+      try { parsed = parseOpenFullText(bytes.toString("utf8"), pmcid, { requireIdentity: true }); }
+      catch (error) { throw Object.assign(error, { source: retrieval.source, attempts: retrieval.attempts, retryable: false }); }
+      const size = bytes.length + Buffer.byteLength(JSON.stringify(parsed));
+      const record = { parsed, bytes, retrieval, size, expires: Date.now() + articleCacheTtlMs };
+      if (size <= articleCacheBytes && articleCacheTtlMs > 0) {
+        articleCache.set(pmcid, record);
+        articleBytes += size;
+        while (articleCache.size > 12 || articleBytes > articleCacheBytes) {
+          const oldest = articleCache.keys().next().value;
+          articleBytes -= articleCache.get(oldest).size;
+          articleCache.delete(oldest);
+        }
+      }
+      return record;
+    })().finally(() => pending.delete(key));
+    pending.set(key, work);
+    return work;
+  }
+  router.openArticleXml = async pmcid => (await article(pmcid)).bytes;
+  router.findPapers = (query, recent = false) => cached("search:" + JSON.stringify([query, recent]), () => search(query, recent));
   return router;
 }
 

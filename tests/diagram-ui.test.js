@@ -253,8 +253,7 @@ test(
           ),
         ),
       );
-      await flush();
-      await flush();
+      for (let attempt = 0; !document.querySelector(".personal-source-list") && attempt < 60; attempt++) await flush();
       assert.ok(document.querySelector(".personal-source-list"));
       assert.match(
         document.querySelector(".personal-source-list").textContent,

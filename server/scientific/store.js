@@ -72,7 +72,8 @@ function sqliteOperations(directory) {
 
 function cloudOperations({ url, key, fetchImpl }) {
   const base = new URL(url);
-  if (base.protocol !== "https:" || base.username || base.password || base.pathname !== "/" || base.search || base.hash
+  const localHttp = base.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
+  if ((!localHttp && base.protocol !== "https:") || base.username || base.password || base.pathname !== "/" || base.search || base.hash
       || !/^sb_secret_[A-Za-z0-9_-]{16,}$/.test(key)) {
     throw scienceFailure("Configure the scientific Supabase URL and a server-only secret key.", 503);
   }
@@ -97,11 +98,10 @@ function cloudOperations({ url, key, fetchImpl }) {
       : "Scientific job storage rejected the operation. Check the private storage settings.", 503);
   }
   const scoped = (workspace, id) => ({ workspace_hash: "eq." + workspace, id: "eq." + id });
-  const projectFilter = value => 'eq."' + value.replaceAll("\\", "\\\\").replaceAll('"', '\\"') + '"';
   return {
     get: async (workspace, id) => (await request("GET", { ...scoped(workspace, id), limit: 1 }))[0] || null,
     list: (workspace, project) => request("GET", {
-      workspace_hash: "eq." + workspace, project_id: project ? projectFilter(project) : "eq.",
+      workspace_hash: "eq." + workspace, project_id: "eq." + project,
       select: SUMMARY, order: "updated_at.desc", limit: SCIENCE_MAX_WORKSPACE_JOBS,
     }),
     usage: () => request("GET", { select: "workspace_hash,status,input_bytes", limit: SCIENCE_MAX_JOBS + 1 }),

@@ -66,11 +66,18 @@ Identical inputs reuse an existing job in the same project. Source file names pa
 ```sh
 scientific-service/.venv/bin/pip install -r scientific-service/requirements-test.txt
 (cd scientific-service && .venv/bin/python -m unittest discover -s tests -v)
+(cd scientific-service && .venv/bin/python benchmark.py)
 npm test
 npm run verify:scientific
 npm run build
 npm run verify:production
 ```
+
+Set `SCIENTIFIC_STAGING_DIR` to a disposable Supabase CLI work directory to run the same integration against local PostgREST. Use a separate stack with free loopback ports. Copy the repository migrations into that work directory and run `supabase start --workdir <directory>`. The script reads the local connection settings internally and uses only synthetic documents. It checks browser-role denial, workspace and project scope, cancelling a leased job, stale-write rejection and recovery of an expired lease. Stop the disposable stack after testing.
+
+The December 3 stabilization benchmark matched all 16 expected readings, all 16 exact numerical values and source locators, and all four expected missing values across PDF, JATS, CSV and TSV fixtures. Median local parsing was under 5 ms per small fixture, with no external provider requests. These results measure the supplied fixtures. Complex documents and remote extraction require separate evaluation.
+
+Europe PMC uses up to three attempts in a shared 15-second budget, with exponential backoff and bounded `Retry-After` handling. A December 3 live XML request reached the deadline with three timeouts and zero received HTTP headers. The app reports the failed source and still returns successful metadata from other providers when available. Valid matching open-access XML is cached for ten minutes. Upload an authorized copy when a source is unreachable.
 
 The scientific end-to-end check starts real Express and FastAPI processes, uses disposable SQLite and synthetic data, and verifies persistence after restarting Express. The Node tests mock outbound AI and Supabase HTTP calls. To try the workflow in a browser, upload both [optical-standards.xml](../fixtures/scientific/optical-standards.xml) and [calibration.csv](../fixtures/scientific/calibration.csv), choose the processed document in the report builder, then select **Graphs** and click a point.
 

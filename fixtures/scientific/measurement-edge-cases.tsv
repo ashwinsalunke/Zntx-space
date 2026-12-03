@@ -1,0 +1,8 @@
+label	metric	value	unit	kind	uncertainty_type	lower	upper	condition:Temperature
+Standard A	Concentration	2.5e1	µg/mL	measured	CI	20	30	25 °C
+Standard B	Concentration	< 5	µg/mL	measured				25 °C
+Standard C	Concentration	—	µg/mL	measured				25 °C
+Standard D	Concentration	1e-900	µg/mL	predicted				25 °C
+Standard E	Concentration	0.0	µg/mL	calculated				25 °C
+Standard F	Concentration	−0.05	µg/mL	digitized				25 °C
+Blank	Concentration		µg/mL	measured				25 °C

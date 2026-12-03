@@ -296,7 +296,13 @@ export function createScientificRouter({
     if (error.type === "entity.too.large") return res.status(413).json({ error: "The scientific upload exceeds the 8 MiB combined file limit." });
     if (error.type === "entity.parse.failed") return res.status(400).json({ error: "Send a valid scientific request." });
     if (!error.status) return next(error);
-    res.status(error.status).json({ error: error.message });
+    res.status(error.status).json({
+      error: error.message,
+      ...(error.source === "Europe PMC" ? {
+        code: error.code, source: error.source, retryable: !!error.retryable,
+        attempts: error.attempts || [], retryAfterMs: error.retryAfterMs ?? null,
+      } : {}),
+    });
   });
   return router;
 }

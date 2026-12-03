@@ -264,7 +264,7 @@ test("streaming fulltext size limits reject oversized responses", async () => {
     { maxBytes: 100 },
   );
 });
-test("upstream server failures retry once and no further", async () => {
+test("provider failures follow the independent bounded retry budgets", async () => {
   let calls = 0;
   await withApi(
     async () => {
@@ -272,9 +272,56 @@ test("upstream server failures retry once and no further", async () => {
       return json({}, 503);
     },
     async (api) => {
-      const { status } = await api("/search?q=retry");
+      const { status, data } = await api("/search?q=retry");
       assert.equal(status, 502);
-      assert.equal(calls, 4);
+      assert.equal(calls, 5);
+      assert.equal(data.sources.find(source => source.id === "europepmc").attempts.length, 3);
+    },
+    { europePmcOptions: { baseDelayMs: 1 } },
+  );
+});
+
+test("Europe PMC full text is shared, cached after identity checks and retried with exponential backoff", async () => {
+  let calls = 0;
+  const delays = [];
+  await withApi(
+    async () => {
+      calls++;
+      if (calls === 1) throw new DOMException("Timeout", "TimeoutError");
+      if (calls === 2) return new Response(null, { status: 503 });
+      return new Response(ARTICLE);
+    },
+    async api => {
+      const [first, second] = await Promise.all([api("/fulltext?pmcid=PMC12345"), api("/fulltext?pmcid=PMC12345")]);
+      assert.equal(first.status, 200);
+      assert.equal(second.status, 200);
+      assert.deepEqual(delays, [10, 20]);
+      assert.equal(first.data.retrieval.attempts[0].code, "PROVIDER_TIMEOUT");
+      assert.equal((await api("/fulltext?pmcid=PMC12345")).data.retrieval.cache, "hit");
+      assert.equal(calls, 3);
+      const mismatch = await api("/fulltext?pmcid=PMC56789");
+      assert.equal(mismatch.data.code, "SOURCE_ID_MISMATCH");
+      await api("/fulltext?pmcid=PMC56789");
+      assert.equal(calls, 5);
+    },
+    { europePmcOptions: { baseDelayMs: 10, wait: async milliseconds => delays.push(milliseconds) } },
+  );
+});
+
+test("Europe PMC exposes a longer rate-limit wait without an immediate retry", async () => {
+  let calls = 0;
+  await withApi(
+    async () => {
+      calls++;
+      return new Response(null, { status: 429, headers: { "Retry-After": "12" } });
+    },
+    async api => {
+      const result = await api("/fulltext?pmcid=PMC12345");
+      assert.equal(result.status, 429);
+      assert.equal(result.data.source, "Europe PMC");
+      assert.equal(result.data.retryable, true);
+      assert.equal(result.data.retryAfterMs, 12000);
+      assert.equal(calls, 1);
     },
   );
 });

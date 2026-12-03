@@ -109,6 +109,24 @@ class ScientificExtractionTest(unittest.TestCase):
         with self.assertRaises(ScienceError):
             calculate_molecule({"smiles": "invalid"})
 
+    def test_stereoisomers_retain_identity_and_report_the_same_formula(self):
+        first = calculate_molecule({"smiles": "C[C@H](O)C(=O)O"})
+        second = calculate_molecule({"smiles": "C[C@@H](O)C(=O)O"})
+        self.assertEqual(first["formula"], "C3H6O3")
+        self.assertEqual(first["formula"], second["formula"])
+        self.assertNotEqual(first["canonicalSmiles"], second["canonicalSmiles"])
+        self.assertEqual(first, calculate_molecule({"smiles": first["canonicalSmiles"]}))
+        self.assertAlmostEqual(first["properties"][0]["value"], 90.078, places=2)
+
+    def test_hand_labeled_measurements_and_missing_values(self):
+        from benchmark import run_benchmark
+        result = run_benchmark(repeats=1)
+        self.assertEqual(result["precision"], 1)
+        self.assertEqual(result["recall"], 1)
+        self.assertEqual(result["numericMatched"], result["expected"])
+        self.assertEqual(result["locatorMatched"], result["expected"])
+        self.assertEqual(result["missingHandled"], result["missingExpected"])
+
     def test_private_service_authentication_and_worker(self):
         client = TestClient(create_app(TOKEN))
         self.assertEqual(client.get("/v1/health").status_code, 401)
