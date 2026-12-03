@@ -4,10 +4,11 @@ import { ArrowLeft, ArrowRight, Check, Clock, FileText, FlaskConical, LoaderCirc
 import { useApp } from "./app-context.js";
 import { api } from "./lib.js";
 import { jobPath, pendingJob, pendingJobs, scientificPath, submitScientificFiles, useScienceQuery } from "./scientific-client.js";
-import { ReportOutput } from "./ScientificReportViews.jsx";
+import { EvidenceDialog, ReportOutput } from "./ScientificReportViews.jsx";
+import { IntelligenceOutput } from "./ScientificIntelligence.jsx";
 import "./scientific-report.css";
 
-const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report" };
+const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report", analysis: "Research intelligence" };
 const stateLabel = { queued: "Queued", running: "Processing", completed: "Complete", failed: "Needs attention", cancelled: "Cancelled" };
 const post = (path, projectId, body) => api(path, { projectId, method: "POST", body: JSON.stringify(body) });
 
@@ -225,8 +226,11 @@ function JobDetail({ jobId, projectId }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [consent, setConsent] = useState(false);
+  const [evidence, inspect] = useState(null);
   const state = useScienceQuery(jobPath(jobId), projectId, refresh, pendingJob);
   const job = state.data;
+  const consentRequired = job?.aiMode !== "off" || job?.semanticMode === "public-metadata";
+  const reload = () => setRefresh(value => value + 1);
 
   async function change(action) {
     setBusy(true);
@@ -257,15 +261,21 @@ function JobDetail({ jobId, projectId }) {
       </>}
       {job.error && <p className="science-error" role="alert">{job.error}</p>}
       {job.canRetry && <>
-        {job.aiMode !== "off" && <label className="science-check">
+        {consentRequired && <label className="science-check">
           <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
-          Allow sending the same excerpts{job.aiMode === "text-and-figures" ? " and figure previews" : ""} to Google’s external AI API again.
+          {job.semanticMode === "public-metadata"
+            ? "Allow sending the query and public metadata to Google’s external AI API again."
+            : "Allow sending the same excerpts" + (job.aiMode === "text-and-figures" ? " and figure previews" : "") + " to Google’s external AI API again."}
         </label>}
-        <button className="btn" disabled={busy || (job.aiMode !== "off" && !consent)} onClick={() => change("retry")}><RefreshCw size={16} aria-hidden="true" /> Retry job</button>
+        <button className="btn" disabled={busy || (consentRequired && !consent)} onClick={() => change("retry")}><RefreshCw size={16} aria-hidden="true" /> Retry job</button>
       </>}
       {error && <p className="science-error" role="alert">{error}</p>}
     </section>}
-    {job?.status === "completed" && <ReportOutput job={job} onReview={() => setRefresh(value => value + 1)} />}
+    {job?.status === "completed" && (job.kind === "analysis"
+      ? <IntelligenceOutput job={job} inspect={inspect} onSaved={reload} />
+      : <ReportOutput job={job} onReview={reload} />)}
+    {evidence && <EvidenceDialog entry={{ jobId, projectId: job?.projectId, ...evidence }}
+      onClose={() => inspect(null)} onReview={reload} />}
   </>;
 }
 

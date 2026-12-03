@@ -1,9 +1,11 @@
-import React, { useEffect, useId, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Download, ExternalLink, FileText, Search } from "lucide-react";
 import { Modal } from "./App.jsx";
 import { api, download } from "./lib.js";
 import { jobPath, scientificPath, useSourceAsset } from "./scientific-client.js";
+import { ScienceTabs } from "./ScienceTabs.jsx";
+import { IntelligenceLauncher, ScientificUsage } from "./ScientificIntelligence.jsx";
 import {
   measurementGroups, scientificLocation, scientificMeasurementCsv,
   SCIENCE_CHECK_LABELS, SCIENCE_DATA_LABELS, SCIENCE_METHOD_LABELS,
@@ -14,7 +16,6 @@ const tabs = [
   ["experimental-data", "Experimental data"], ["figures", "Figures"], ["graphs", "Graphs"],
   ["research-gaps", "Research gaps"], ["limitations", "Limitations"], ["references", "References"],
 ];
-const allowedTabs = new Set(tabs.map(([id]) => id));
 const formatLabel = { jats: "JATS XML", pdf: "PDF", csv: "Dataset" };
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 });
 const endpoint = (job, measurement) => jobPath(job) + "/measurements/" + encodeURIComponent(measurement);
@@ -36,8 +37,8 @@ function FigureImage({ docId, fileId, alt }) {
   return source.url ? <img src={source.url} alt={alt} /> : <p className="science-hint" role="status">Loading image…</p>;
 }
 
-function EvidenceDialog({ entry, onClose, onReview }) {
-  const { evidence, reading, jobId } = entry;
+export function EvidenceDialog({ entry, onClose, onReview }) {
+  const { evidence, reading, jobId, projectId, claim } = entry;
   const [loadFile, setLoadFile] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -47,7 +48,8 @@ function EvidenceDialog({ entry, onClose, onReview }) {
     setBusy(true);
     setError("");
     try {
-      await api(endpoint(jobId, reading.id), { method: "PATCH", body: JSON.stringify({ status }) });
+      const path = claim ? jobPath(jobId) + "/claims/" + encodeURIComponent(claim.id) : endpoint(jobId, reading.id);
+      await api(path, { projectId, method: "PATCH", body: JSON.stringify({ status }) });
       onReview();
       onClose();
     } catch (failure) {
@@ -59,12 +61,14 @@ function EvidenceDialog({ entry, onClose, onReview }) {
   return <Modal title="Source evidence" onClose={onClose} wide>
     <div className="modal-body science-evidence">
       <h3>{evidence.title}</h3>
+      {evidence.field && <p className="science-hint">{evidence.field}</p>}
       {location && <p className="science-hint">{scientificLocation(location)}</p>}
       {location?.bbox && <p className="science-hint">Page region in points from the upper left · {location.bbox.join(", ")}</p>}
       {evidence.quote && <blockquote>{evidence.quote}</blockquote>}
       {evidence.fileId && <FigureImage docId={evidence.documentId} fileId={evidence.fileId} alt={evidence.label || "Original figure preview"} />}
       <div className="science-actions">
         <OriginalLink url={evidence.url} />
+        {!location?.page && evidence.pdf && <OriginalLink url={evidence.pdf}>Open source PDF</OriginalLink>}
         {!loadFile && location?.fileId && <button className="btn" onClick={() => setLoadFile(true)}>
           <FileText size={15} aria-hidden="true" /> Prepare original file
         </button>}
@@ -90,6 +94,10 @@ function EvidenceDialog({ entry, onClose, onReview }) {
           {reading.verificationStatus !== "rejected" && <button className="btn" disabled={busy} onClick={() => review("rejected")}>Reject extraction</button>}
         </div>
       </>}
+      {claim && <div className="science-actions">
+        {claim.status !== "human-verified" && <button className="btn primary" disabled={busy} onClick={() => review("human-verified")}><Check size={16} aria-hidden="true" /> Confirm passage support</button>}
+        {claim.status !== "rejected" && <button className="btn" disabled={busy} onClick={() => review("rejected")}>Reject claim</button>}
+      </div>}
       {error && <p className="science-error" role="alert">{error}</p>}
     </div>
   </Modal>;
@@ -399,10 +407,9 @@ function useReportItems(job, refresh) {
 
 export function ReportOutput({ job, onReview }) {
   const [params, setParams] = useSearchParams();
+  const available = job.kind === "report" ? [["overview", "Overview"], ["intelligence", "Research intelligence"], ...tabs.slice(1)] : tabs;
   const defaultTab = job.kind === "molecule" ? "chemistry" : "overview";
-  const tab = allowedTabs.has(params.get("tab")) ? params.get("tab") : defaultTab;
-  const groupId = useId();
-  const tablist = useRef(null);
+  const tab = available.some(([id]) => id === params.get("tab")) ? params.get("tab") : defaultTab;
   const [entry, inspect] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const items = useReportItems(job, refresh);
@@ -411,22 +418,10 @@ export function ReportOutput({ job, onReview }) {
   const { docs, molecules } = items;
   const readings = [...docs, ...(job.kind === "report" ? [job] : [])]
     .flatMap(item => item.result.measurements.map(row => ({ ...row, jobId: item.id })));
-  function openTab(id) { setParams({ job: job.id, tab: id }); }
-  function arrow(event) {
-    const current = tabs.findIndex(([id]) => id === tab);
-    const next = ({
-      ArrowLeft: (current - 1 + tabs.length) % tabs.length,
-      ArrowRight: (current + 1) % tabs.length,
-      Home: 0,
-      End: tabs.length - 1,
-    })[event.key];
-    if (next === undefined) return;
-    event.preventDefault();
-    openTab(tabs[next][0]);
-    tablist.current.children[next].focus();
-  }
   const sections = {
-    overview: <Overview docs={docs} molecules={molecules} readings={readings} report={job} />,
+    overview: <><Overview docs={docs} molecules={molecules} readings={readings} report={job} />
+      {!!job.usage?.length && <section className="science-card"><h2>AI usage</h2><ScientificUsage usage={job.usage} /></section>}</>,
+    intelligence: <IntelligenceLauncher report={job} />,
     literature: <Literature docs={docs} inspect={inspect} />,
     chemistry: <Chemistry molecules={molecules} />,
     "experimental-data": <ExperimentalData readings={readings} inspect={inspect} />,
@@ -441,14 +436,7 @@ export function ReportOutput({ job, onReview }) {
       {!!readings.length && <button className="btn" onClick={() => download("scientific-measurements.csv", scientificMeasurementCsv(readings), "text/csv;charset=utf-8")}><Download size={16} aria-hidden="true" /> Export CSV</button>}
       <button className="btn" onClick={() => download("scientific-report.json", JSON.stringify({ job, documents: docs, molecules, measurements: readings }, null, 2), "application/json")}><Download size={16} aria-hidden="true" /> Export JSON</button>
     </div>
-    <div className="science-tabs" role="tablist" aria-label="Scientific report sections" ref={tablist} onKeyDown={arrow}>
-      {tabs.map(([id, label]) => <button key={id} role="tab" type="button" id={groupId + "-" + id}
-        aria-selected={tab === id} aria-controls={groupId + "-panel"} tabIndex={tab === id ? 0 : -1}
-        onClick={() => openTab(id)}>{label}</button>)}
-    </div>
-    <div className="science-tab-panel" role="tabpanel" id={groupId + "-panel"} aria-labelledby={groupId + "-" + tab} tabIndex={0}>
-      {sections[tab]}
-    </div>
+    <ScienceTabs tabs={available} active={tab} onChange={id => setParams({ job: job.id, tab: id })} label="Scientific report sections">{sections[tab]}</ScienceTabs>
     {entry && <EvidenceDialog entry={entry} onClose={() => inspect(null)} onReview={() => { setRefresh(value => value + 1); onReview(); }} />}
   </>;
 }

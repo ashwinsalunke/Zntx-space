@@ -2,6 +2,8 @@
 
 In Scientific Report, add an authorized source, inspect the extracted data, and build a report from up to four processed sources and three molecular calculations. The Project selector determines where new scientific jobs appear. The evidence control on a reading or graph point opens the original excerpt or table row. A reading from a PDF also shows the page and region where available. The report supports CSV observations and a JSON bundle with source metadata, provenance and review decisions.
 
+The [Research intelligence guide](scientific-intelligence.md) covers analysis from a completed report, study screening, evidence review, optional embeddings and the additional Supabase migration.
+
 ## Local startup
 
 Use Node.js 22.13+ and Python 3.11+ on macOS or Linux. On Windows, the scientific service can run in WSL2 or Docker. The full Python setup adds layout-aware PDF extraction and RDKit. The minimal requirements support JATS, CSV, TSV and supplied figures.
