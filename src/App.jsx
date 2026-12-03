@@ -1,4 +1,5 @@
 import { useProjectApi } from "./useProjectApi.js";
+import useSidebarHighlight from "./useSidebarHighlight.js";
 import ProjectWorkspace, { ProjectSelector, useProjectWorkspace } from "./ProjectWorkspace.jsx";
 import { belongsToProject } from "../shared/project-workspace.js";
 import RecentSearches from "./RecentSearches.jsx";
@@ -87,6 +88,7 @@ import {
   ShieldCheck,
   Bot,
   Database,
+  Microscope,
 } from "lucide-react";
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import BrandLogo from "./Brand.jsx";
@@ -116,6 +118,7 @@ const TemplatesWorkspace = lazy(() => import("./TemplatesWorkspace.jsx"));
 const AgentGallery = lazy(() => import("./AgentGallery.jsx"));
 const AutomationWorkspace = lazy(() => import("./AutomationWorkspace.jsx"));
 const ResearchWorkflow = lazy(() => import("./ResearchWorkflow.jsx"));
+const ScientificReport = lazy(() => import("./ScientificReport.jsx"));
 import { AppContext as Ctx, useApp } from "./app-context.js";
 export { useApp } from "./app-context.js";
 const navigation = [
@@ -131,6 +134,7 @@ const navigation = [
   ["/pharma", FlaskConical, "Pharma Research"],
   ["/verification", ShieldCheck, "Source Checks"],
   ["/projects", FolderOpen, "Research Projects"],
+  ["/scientific-report", Microscope, "Scientific Report"],
   ["/chat", Bot, "Research Agent"],
   ["/ai-writer", PenLine, "AI Writer"],
   ["/concepts", Search, "Find Topics"],
@@ -227,6 +231,9 @@ export default function App() {
   const timer = useRef();
   const pendingLibrary = useRef(new Set());
   const historyVersion = useRef(0);
+  const sidebarScroll = useRef(null);
+  const sidebarIndicator = useRef(null);
+  useSidebarHighlight(sidebarScroll, sidebarIndicator, location.pathname, !isNarrow || mobile);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 759px)");
     const update = () => setIsNarrow(media.matches);
@@ -363,8 +370,10 @@ export default function App() {
               <PanelLeft size={17} />
             </button>
           </div>
-          <div className="sidebar-scroll"><nav aria-label="Research tools">
-            {navigation.filter(([path]) => ["/", "/research-workflow", "/library", "/search", "/chat", "/projects", "/pharma", "/docking", "/concepts"].includes(path)).map(([path, Icon, label]) => (
+          <div className="sidebar-scroll" ref={sidebarScroll}>
+            <div className="sidebar-highlight" ref={sidebarIndicator} aria-hidden="true" hidden />
+            <nav aria-label="Research tools">
+            {navigation.filter(([path]) => ["/", "/research-workflow", "/library", "/search", "/chat", "/projects", "/scientific-report", "/pharma", "/docking", "/concepts"].includes(path)).map(([path, Icon, label]) => (
               <NavLink end={path === "/"} key={path} to={path} title={label} className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
                 <Icon size={17} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span>
               </NavLink>
@@ -454,6 +463,7 @@ export default function App() {
               <Route path="/projects" element={<ProjectWorkspace />} />
               <Route path="/projects/screening" element={<ResearchProjects />} />
               <Route path="/research-workflow" element={<ResearchWorkflow />} />
+              <Route path="/scientific-report" element={<ScientificReport />} />
               <Route path="/integrations" element={<Integrations />} />
               <Route path="/chat" element={<ResearchChat key={location.pathname + location.search} />} />
               <Route path="/chat/:id" element={<ResearchChat key={location.pathname} />} />
@@ -1316,6 +1326,11 @@ function PaperDetail({ paper: p, onClose }) {
             >
               {reading ? "Loading text…" : "Read open full text"}
             </Button>
+          )}
+          {p.pmcid && (
+            <Link className="btn" to={"/scientific-report?" + new URLSearchParams({ pmcid: p.pmcid })} onClick={onClose}>
+              <Microscope size={15} aria-hidden="true" /> Extract structured data
+            </Link>
           )}
         </div>
         <PaperVerification paper={p} />

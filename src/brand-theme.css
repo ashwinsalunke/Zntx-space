@@ -68,7 +68,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .brand-tagline em { color: var(--sage-ink); font-family: Georgia, "Times New Roman", serif; font-size: 1.2em; font-style: italic; letter-spacing: .2px; }
 .brand-monogram { display: inline-flex; }
 .brand-monogram img { display: block; border: 0; border-radius: 11px; }
-.sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #d3d8d0 transparent; scroll-behavior: smooth; padding: 2px 0 14px; }
+.sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #d3d8d0 transparent; scroll-behavior: smooth; padding: 2px 0 14px; position: relative; isolation: isolate; }
+.sidebar-highlight { position: absolute; inset: 0 auto auto 0; background: #e9eee8; border-radius: 9px; transform-origin: top left; pointer-events: none; }
+.sidebar-scroll .nav-item, .sidebar-scroll summary { position: relative; }
+.sidebar-scroll[data-highlight-active] .nav-item.active { background: transparent; box-shadow: none; }
+.sidebar-scroll .nav-item:focus-visible { z-index: 1; outline-offset: -2px; }
 .sidebar nav { gap: 2px; }
 .sidebar .nav-item { min-height: 43px; height: auto; padding: 10px 13px; gap: 17px; border-radius: 9px; color: #333a40; font-size: 14px; font-weight: 500; line-height: 1.5; }
 .sidebar .nav-item svg { width: 19px; height: 19px; color: #5f6870; }

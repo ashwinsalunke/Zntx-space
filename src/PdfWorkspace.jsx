@@ -1,7 +1,7 @@
 import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolExamples } from "./tool-examples.js";
 import React, { useState, useRef } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import {
@@ -21,11 +21,14 @@ import {
   Table2,
   Plus,
   Bookmark,
+  Microscope,
 } from "lucide-react";
-import { Button, Empty, useApp } from "./App.jsx";
+import { Button, Empty, Modal, useApp } from "./App.jsx";
 import { download, wordCount } from "./lib.js";
 import { relevantPassages } from "../server/research.js";
 import AiPanel from "./AiPanel.jsx";
+import { scientificPath, submitScientificFiles } from "./scientific-client.js";
+import { SCIENCE_FILE_BYTES } from "../shared/scientific-data.js";
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const samplePages = [
   {
@@ -42,7 +45,8 @@ const samplePages = [
   },
 ];
 export default function PdfWorkspace({ extract = false }) {
-  const { notify, saveNote } = useApp();
+  const { notify, saveNote, activeProjectId } = useApp();
+  const navigate = useNavigate();
   const [params] = useSearchParams();
   const input = useRef();
   const [doc, setDoc] = useState(null);
@@ -54,6 +58,10 @@ export default function PdfWorkspace({ extract = false }) {
   const [view, setView] = useState("text");
   const [page, setPage] = useState(1);
   const [answering, setAnswering] = useState(false);
+  const [scienceOpen, setScienceOpen] = useState(false);
+  const [scienceAllowed, setScienceAllowed] = useState(false);
+  const [scienceBusy, setScienceBusy] = useState(false);
+  const [scienceError, setScienceError] = useState("");
   const [columns, setColumns] = useState(
     "Study design, Population, Intervention, Outcomes, Limitations",
   );
@@ -102,10 +110,12 @@ export default function PdfWorkspace({ extract = false }) {
         );
       if (doc?.url) URL.revokeObjectURL(doc.url);
       setDoc({
+        id: crypto.randomUUID(),
         name: file.name,
         pages,
         url: URL.createObjectURL(file),
         size: file.size,
+        file,
       });
       setMessages([]);
       setView("text");
@@ -277,6 +287,32 @@ export default function PdfWorkspace({ extract = false }) {
     );
   return (
     <div className="pdf-workspace">
+      {scienceOpen && <Modal title="Process this PDF for a scientific report" onClose={() => { if (!scienceBusy) setScienceOpen(false); }}>
+        <form className="modal-body science-pdf-handoff" onSubmit={async event => {
+          event.preventDefault();
+          if (!scienceAllowed || scienceBusy) return;
+          setScienceBusy(true);
+          setScienceError("");
+          try {
+            const result = await submitScientificFiles([doc.file], activeProjectId || "");
+            navigate(scientificPath(result.id));
+          } catch (failure) {
+            setScienceError(failure.message);
+          } finally {
+            setScienceBusy(false);
+          }
+        }}>
+          <p>{doc.name}</p>
+          <label className="zai-consent">
+            <input type="checkbox" checked={scienceAllowed} onChange={event => setScienceAllowed(event.target.checked)} />
+            I have permission to process and store this file in my workspace.
+          </label>
+          {scienceError && <p className="notice error" role="alert">{scienceError}</p>}
+          <Button primary type="submit" icon={Microscope} disabled={!scienceAllowed || scienceBusy}>
+            {scienceBusy ? "Preparing source…" : "Process source"}
+          </Button>
+        </form>
+      </Modal>}
       <div className="pdf-topbar">
         <button
           className="icon-btn"
@@ -300,6 +336,11 @@ export default function PdfWorkspace({ extract = false }) {
             words{doc.sample ? " · Demo document" : ""}
           </span>
         </div>
+        {doc.file && doc.size <= SCIENCE_FILE_BYTES ? <Button icon={Microscope} onClick={() => {
+          setScienceAllowed(false);
+          setScienceError("");
+          setScienceOpen(true);
+        }}>Scientific Report</Button> : <Link className="btn" to="/scientific-report">Scientific Report</Link>}
         <Button
           icon={Download}
           onClick={

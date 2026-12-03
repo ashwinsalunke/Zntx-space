@@ -1358,6 +1358,11 @@ export default function ResearchWorkflow({ presentation = false }) {
                       <p className="rf-small-note">{source.readError}</p>
                     )}
                     <div className="rf-source-links">
+                      {source.openAccess && source.pmcid && (
+                        <Link to={"/scientific-report?" + new URLSearchParams({ pmcid: source.pmcid })}>
+                          Extract structured data
+                        </Link>
+                      )}
                       {sourceUrl(source) && (
                         <a
                           href={sourceUrl(source)}

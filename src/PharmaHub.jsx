@@ -162,6 +162,9 @@ function Details({ record: r, tab, onClose }) {
         {tab === "drugs" && (
           <>
             <Link className="btn" to={"/verification?"+new URLSearchParams({kind:"drug",q:recordTitle(r,tab)})} onClick={onClose}>Check FDA approval records <ShieldCheck size={15}/></Link>
+            {r.cid && r.smiles && <Link className="btn" to={"/scientific-report?" + new URLSearchParams({ compound: recordTitle(r, tab) })} onClick={onClose}>
+              Calculate molecular properties
+            </Link>}
             <dl className="pharma-properties">
               <Field
                 label="Molecular formula"

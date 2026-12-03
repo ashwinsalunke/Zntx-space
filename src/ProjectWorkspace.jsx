@@ -2,7 +2,7 @@ import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolQuestions } from "./tool-examples.js";
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { FolderOpen, Plus, ArrowRight, Search, BookOpen, FileText, Presentation, NotebookPen, Scale, ExternalLink } from 'lucide-react';
+import { FolderOpen, Plus, ArrowRight, Search, BookOpen, FileText, Presentation, NotebookPen, Scale, ExternalLink, Microscope } from 'lucide-react';
 import { useApp } from './app-context.js';
 import { api, activeProjectKey, getActiveProjectId, sourceUrl } from './lib.js';
 import { isResearchProject, belongsToProject, projectSection, projectSections, projectToolPath } from '../shared/project-workspace.js';
@@ -48,6 +48,7 @@ export const projectTools = [
   ['Collect papers', 'Search published research and save useful sources.', '/search', BookOpen],
   ['Open a paper', 'Read a PDF and save passages or notes.', '/chat-pdf', FileText],
   ['Compare evidence', 'Compare methods, findings, and limitations.', '/projects/screening', Scale],
+  ['Build a scientific report', 'Trace values, tables and figures to their original sources.', '/scientific-report', Microscope],
   ['Write your paper', 'Build a reference-based paper from your sources.', '/research-workflow', NotebookPen],
   ['Make a presentation', 'Create slides from a saved paper or new topic.', '/presentation', Presentation],
 ];
