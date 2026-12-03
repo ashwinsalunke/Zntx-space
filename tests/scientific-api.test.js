@@ -24,13 +24,17 @@ function extracted(files) {
   const primary = files[0];
   const location = { fileId: primary.id, fileName: primary.name, line: 2, sha256: sha256(Buffer.from(primary.data, "base64")) };
   const source = { title: "Synthetic dataset", doi: "", ...location };
+  const table = {
+    id: "table-1", location, method: "supplement-dataset",
+    rows: [["metric", "value", "unit"], ["Absorbance", "0.24", "AU"]],
+  };
   const measurement = {
     id: "observation-1", metric: "Absorbance", label: "A", originalValue: "0.24", value: 0.24, comparator: "=", unit: "AU",
     conditions: [], uncertainty: null, dataKind: "measured", method: "supplement-dataset", verificationStatus: "source-matched",
-    evidence: { location, quote: "metric,value,unit\nAbsorbance,0.24,AU" },
+    evidence: { location: { ...location, table: table.id, row: 2, column: 2 }, quote: "metric | value | unit\nAbsorbance | 0.24 | AU" },
   };
   return {
-    version: "1.0.0", format: "csv", source, tables: [], warnings: [],
+    version: "1.0.0", format: "csv", source, tables: [table], warnings: [],
     sections: [{ id: "section-1", title: "Results", text: sentence, location }],
     figures: [{ id: "figure-1", fileId: "figure-1", label: "Figure 1", caption: "Illustrative image", location }],
     measurements: [measurement], assets: { "figure-1": { mediaType: "image/png", data: PNG } },
@@ -198,6 +202,24 @@ test("open-access document processing pins the supplied PMC identity", async () 
     const rejected = await wait(different.data.id, "failed");
     assert.match(rejected.error, /original source/);
     assert.equal(retrieved, 2);
+  });
+});
+
+test("parser results must retain the exact value and cell claimed by their evidence", async () => {
+  await withScientific({
+    processor: {
+      configured: true,
+      async extract(files) {
+        const output = extracted(files);
+        output.measurements[0].value = 9.98;
+        return output;
+      },
+    },
+  }, async ({ post, wait }) => {
+    const received = await post("/documents", upload);
+    const result = await wait(received.data.id, "failed");
+    assert.match(result.error, /original source/);
+    assert.equal(result.result, null);
   });
 });
 

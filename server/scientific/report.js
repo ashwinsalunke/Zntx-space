@@ -1,4 +1,5 @@
 import { normalizeEvidenceText, safeEvidenceUrl } from "../../shared/claim-evidence.js";
+import { SCIENCE_DATA_LABELS } from "../../shared/scientific-data.js";
 import { SCIENCE_PARSER_VERSION } from "./client.js";
 import { decodeScientificBytes, validateRaster } from "./files.js";
 import { sha256 } from "./jobs.js";
@@ -22,6 +23,26 @@ export const SCIENTIFIC_AI_SCHEMA = {
 const resultError = () => scienceFailure("The scientific result could not be linked to its original source.", 502);
 const identifier = /^10\.\d{4,9}\/\S{1,230}$/i;
 const doiUrl = doi => identifier.test(doi) ? "https://doi.org/" + doi.split("/").map(encodeURIComponent).join("/") : "";
+const rawScalar = /^(<=|>=|[<>≤≥≈~=])?\s*([+−-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+−-]?\d+)?)(?:\s*(?:±|\+\/-)\s*[+−-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+−-]?\d+)?)?$/;
+
+function checkTableReading(item, table) {
+  const evidence = item.evidence;
+  const { row, column, fileId } = evidence.location;
+  const cells = Number.isInteger(row) && row > 1 && table?.rows[row - 1];
+  const original = cells && Number.isInteger(column) && column > 0 && cells[column - 1];
+  if (!original || original !== item.originalValue || fileId !== table.location.fileId
+      || table.method !== item.method || !Object.hasOwn(SCIENCE_DATA_LABELS, item.dataKind)
+      || !["source-matched", "needs-review"].includes(item.verificationStatus)
+      || evidence.quote !== [table.rows[0].join(" | "), cells.join(" | ")].join("\n")
+      || (item.unit && !evidence.quote.includes(item.unit))) throw resultError();
+  if (item.value !== null) {
+    const match = original.match(rawScalar);
+    if (!match || !Number.isFinite(item.value) || Number(match[2].replaceAll("−", "-")) !== item.value
+        || (match[1] || "=") !== item.comparator) throw resultError();
+  }
+  if (item.verificationStatus === "source-matched" && (item.value === null || typeof item.unit !== "string" || !item.unit))
+    throw resultError();
+}
 
 export function documentResult(row, output) {
   if (output.version !== SCIENCE_PARSER_VERSION || !["jats", "pdf", "csv"].includes(output.format) || !output.source
@@ -40,9 +61,11 @@ export function documentResult(row, output) {
     acquisition: pmcid ? "Europe PMC open-access XML" : "Supplied file",
     retrievedAt: row.created_at,
   };
+  const tables = new Map(output.tables.map(table => [table.id, table]));
   const measurements = output.measurements.map(item => {
     if (!validLocation(item.evidence?.location) || !item.evidence.quote || !Array.isArray(item.conditions))
       throw resultError();
+    checkTableReading(item, tables.get(item.evidence.location.table));
     return { ...item, evidence: { ...item.evidence, documentId: row.id, title: source.title, url } };
   });
   const figures = output.figures.map(figure => {
