@@ -9,3 +9,7 @@ artifacts
 .DS_Store
 
 .tools
+**/.venv
+**/__pycache__
+hostinger-site
+wordpress-migration

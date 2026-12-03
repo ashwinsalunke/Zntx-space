@@ -1,0 +1,5 @@
+label,metric,value,unit,uncertainty_type,lower,upper,kind,condition:Wavelength
+Control A,Transmission,61,%,ci,56,66,measured,450 nm
+Control B,Transmission,73,%,ci,69,77,measured,450 nm
+Control C,Transmission,71,%,,,,predicted,450 nm
+Control D,Transmission,63,%,,,,digitized,450 nm

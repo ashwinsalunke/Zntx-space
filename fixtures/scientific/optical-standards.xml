@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE article SYSTEM "JATS-journalpublishing1.dtd">
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front>
+    <article-meta>
+      <title-group><article-title>Optical standards — synthetic demonstration</article-title></title-group>
+      <abstract id="abstract"><p>This fictional document checks extraction of tabulated absorbance and image provenance.</p></abstract>
+    </article-meta>
+  </front>
+  <body>
+    <sec id="methods">
+      <title>Methods</title>
+      <p>Readings were supplied for illustrative standards in a cell-free example.</p>
+    </sec>
+    <sec id="results">
+      <title>Results</title>
+      <p>For Standard A, absorbance was reported as 0.24 AU. See Table 1.</p>
+      <table-wrap id="t1">
+        <label>Table 1</label>
+        <caption><p>Fictional results. The uncertainty column reports SD.</p></caption>
+        <table>
+          <thead><tr><th>Label</th><th>Metric</th><th>Value</th><th>Unit</th><th>Uncertainty</th><th>Uncertainty_type</th><th>Kind</th><th>Condition:Wavelength</th></tr></thead>
+          <tbody>
+            <tr><td>Standard A</td><td>Absorbance</td><td>0.24</td><td>AU</td><td>0.01</td><td>SD</td><td>measured</td><td>450 nm</td></tr>
+            <tr><td>Standard B</td><td>Absorbance</td><td>0.53</td><td>AU</td><td>0.02</td><td>SD</td><td>measured</td><td>450 nm</td></tr>
+            <tr><td>Standard C</td><td>Absorbance</td><td>&lt;0.05</td><td>AU</td><td></td><td></td><td>measured</td><td>450 nm</td></tr>
+            <tr><td>Standard D</td><td>Absorbance</td><td>0.47</td><td></td><td></td><td></td><td>measured</td><td>450 nm</td></tr>
+          </tbody>
+        </table>
+      </table-wrap>
+      <fig id="f1">
+        <label>Figure 1</label>
+        <caption><p>Illustration of the sample holder.</p></caption>
+        <graphic xlink:href="sample-holder.png"/>
+      </fig>
+    </sec>
+  </body>
+</article>

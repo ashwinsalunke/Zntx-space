@@ -10,3 +10,5 @@ supabase/.temp/
 .DS_Store
 artifacts/
 *.log
+.venv/
+__pycache__/
