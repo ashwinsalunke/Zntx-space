@@ -1,0 +1,46 @@
+{
+  "question": "High blood pressure outcomes in longitudinal cohorts",
+  "relevant": [
+    "10.0000/fixture.cohort.1",
+    "10.0000/fixture.cohort.2",
+    "10.0000/fixture.trial.1"
+  ],
+  "records": [
+    {
+      "doi": "10.0000/fixture.cohort.1",
+      "title": "Hypertension outcomes in a prospective cohort of older adults",
+      "abstract": "This prospective cohort followed 240 participants. Stroke was the prespecified outcome. The analysis adjusted for age and smoking. Participants were followed for five years.",
+      "design": "cohort"
+    },
+    {
+      "doi": "10.0000/fixture.cohort.2",
+      "title": "High blood pressure and health outcomes in a retrospective cohort",
+      "abstract": "We assembled a retrospective cohort of 120 participants. The primary endpoint was self-reported quality of life. We assessed follow-up at two years.",
+      "design": "cohort"
+    },
+    {
+      "doi": "10.0000/fixture.trial.1",
+      "title": "Blood pressure follow-up in a randomized controlled trial",
+      "abstract": "We randomly assigned participants in a double-blind trial. Blood pressure was the primary endpoint. The report contains no description of allocation concealment.",
+      "design": "randomized"
+    },
+    {
+      "doi": "10.0000/fixture.survey.1",
+      "title": "Preferences for urban tree shade in a cross-sectional survey",
+      "abstract": "This cross-sectional survey enrolled 280 respondents. The primary outcome was preference for shaded walking routes.",
+      "design": "cross-sectional"
+    },
+    {
+      "doi": "10.0000/fixture.synthesis.1",
+      "title": "Treatment preferences in a systematic review of case series",
+      "abstract": "We completed a systematic review to synthesize reported preferences. This source mentions the reporting of design characteristics.",
+      "design": "systematic-review"
+    },
+    {
+      "doi": "10.0000/fixture.metadata.1",
+      "title": "Notes on reconstructing historical specimen catalogues",
+      "abstract": "",
+      "design": "unclear"
+    }
+  ]
+}

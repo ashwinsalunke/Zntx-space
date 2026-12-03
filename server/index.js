@@ -61,7 +61,7 @@ app.use("/api", (req, res, next) => {
 const rates = new Map();
 app.use("/api", (req, res, next) => {
   const paid = /^\/ai\/(?:generate|evidence)\/?$/i.test(req.path);
-  const scientificReport = req.method === "POST" && /^\/scientific\/(?:reports|jobs\/[a-f0-9]{64}\/retry)\/?$/.test(req.path);
+  const scientificReport = req.method === "POST" && /^\/scientific\/(?:reports|jobs\/[a-f0-9]{64}\/(?:intelligence|retry))\/?$/.test(req.path);
   const key = (req.ip || "local") + (paid ? ":ai-generate" : scientificReport ? ":scientific-reports" : ":research");
   const max = paid || scientificReport ? 30 : 300;
   const windowMs = paid || scientificReport ? 3600000 : 60000;
@@ -112,6 +112,7 @@ app.use("/api/docking", dockingRouter);
 const scientificRouter = createScientificRouter({
   directory: process.env.SCIENTIFIC_DATA_DIR || undefined,
   openArticleXml: discoveryRouter.openArticleXml,
+  findPapers: discoveryRouter.findPapers,
   lookupDrugs: biomedicalRouter.lookupDrugs,
 });
 app.use("/api/scientific", scientificRouter);

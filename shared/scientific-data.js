@@ -18,6 +18,11 @@ export const SCIENCE_CHECK_LABELS = {
   "source-matched": "Source matched", "needs-review": "Needs review",
   "human-verified": "Manually checked", rejected: "Rejected",
 };
+export const SCIENCE_STUDY_DESIGNS = Object.freeze({
+  randomized: "Randomized trial", cohort: "Cohort study", "case-control": "Case-control study",
+  "cross-sectional": "Cross-sectional study", qualitative: "Qualitative study", "systematic-review": "Systematic review",
+  "diagnostic-accuracy": "Diagnostic accuracy study", "case-series": "Case report or series", unclear: "Design unclear",
+});
 
 export function scientificLocation(loc = {}) {
   return [
@@ -52,7 +57,7 @@ function csvCell(value) {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
-export function scientificMeasurementCsv(rows) {
+export function scientificMeasurementCsv(rows, { normalized = false } = {}) {
   const fields = [
     ["Metric", row => row.metric],
     ["Label", row => row.label],
@@ -60,6 +65,11 @@ export function scientificMeasurementCsv(rows) {
     ["Numeric value", row => row.value],
     ["Comparator", row => row.comparator],
     ["Original unit", row => row.unit],
+    ...(normalized ? [
+      ["Normalized value", row => row.normalized?.value],
+      ["Normalized unit", row => row.normalized?.unit],
+      ["Normalized uncertainty", row => row.normalized?.uncertainty ? JSON.stringify(row.normalized.uncertainty) : ""],
+    ] : []),
     ["Uncertainty", row => row.uncertainty ? JSON.stringify(row.uncertainty) : ""],
     ["Study conditions", row => row.conditions.map(item => item.name + ": " + item.value).join(" | ")],
     ["Data kind", row => row.dataKind],

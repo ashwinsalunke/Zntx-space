@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { measurementGroups, SCIENCE_UPLOAD_TYPE, scientificMeasurementCsv } from "../shared/scientific-data.js";
 import { createScientificStore } from "../server/scientific/store.js";
+import { createIntelligenceVectors } from "../server/scientific/intelligence/vectors.js";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const staging = await mkdtemp(join(tmpdir(), "scrapetx-scientific-"));
@@ -136,6 +137,18 @@ try {
   assert.deepEqual((await call("GET", "/api/scientific/jobs", null, { "X-Research-Project": differentProject })).jobs, []);
   const ownJobs = await call("GET", "/api/scientific/jobs");
   assert.ok(ownJobs.jobs.some(job => job.id === report.id && job.projectId === projectId));
+  const input = { question: "Optical standards and calibration measurements", searchPublic: false };
+  assert.equal((await call("POST", "/api/scientific/intelligence/plan", input)).plan.searchPublic, false);
+  const intelligencePath = "/api/scientific/jobs/" + report.id + "/intelligence";
+  const analysisRef = await call("POST", intelligencePath, input);
+  const analysis = await completed(analysisRef.id);
+  assert.equal(analysis.reportId, report.id);
+  assert.equal(analysis.result.measurements.length, 8);
+  assert.equal(analysis.result.search.activity.length, 0);
+  assert.ok(analysis.result.measurements.every(row => row.evidence.documentId === document.id && row.evidence.location.sha256));
+  const study = analysis.result.studies[0];
+  const reviewPath = "/api/scientific/jobs/" + analysis.id + "/screening/" + study.id;
+  await call("PATCH", reviewPath, { decision: "review", reason: "Confirm synthetic report provenance" });
   await stop(apiProcess);
   let interruptedJob, leasedJob, cloudStore;
   if (cloud) {
@@ -144,6 +157,22 @@ try {
     });
     assert.ok([401, 403].includes(browserRequest.status), "Browser credentials must lack direct scientific-table privileges.");
     await browserRequest.body?.cancel();
+    const vectors = createIntelligenceVectors({ directory: staging, env: cloud });
+    const scope = { workspace: createHash("sha256").update(workspace).digest("hex"), project: createHash("sha256").update(projectId).digest("hex") };
+    const signature = "e".repeat(64), keys = ["1".repeat(64), "2".repeat(64)];
+    const basis = index => Array.from({ length: 768 }, (_, i) => i === index ? 1 : 0);
+    assert.equal(await vectors.cloud.write(scope, signature, new Map(keys.map((key, index) => [key, basis(index)]))), 2);
+    assert.deepEqual([...(await vectors.cloud.read(scope, signature, keys)).keys()].sort(), keys);
+    const ranked = await vectors.cloud.rank(scope, signature, keys, basis(1));
+    assert.deepEqual(ranked.map(row => [row.cache_key, row.similarity]), [[keys[1], 1], [keys[0], 0]]);
+    assert.deepEqual(await vectors.cloud.rank({ ...scope, project: "0".repeat(64) }, signature, keys, basis(1)), []);
+    const publicRank = await fetch(cloud.SUPABASE_URL + "/rest/v1/rpc/zntx_rank_scientific_embeddings", {
+      method: "POST", headers: { apikey: cloud.SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ p_workspace: scope.workspace, p_project: scope.project, p_signature: signature, p_keys: keys, p_query: JSON.stringify(basis(1)) }),
+    });
+    assert.ok([401, 403, 404].includes(publicRank.status), "Browser credentials must lack pgvector RPC privileges.");
+    await publicRank.body?.cancel();
+    vectors.close();
     cloudStore = createScientificStore({ env: cloud });
     const fixture = {
       workspace_hash: createHash("sha256").update(workspace).digest("hex"), id: randomBytes(32).toString("hex"),
@@ -163,6 +192,8 @@ try {
   apiProcess = startApi();
   await ready();
   assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
+  assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
+  assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
   if (interruptedJob) {
     await eventually(async () => (await call("GET", "/api/scientific/jobs/" + interruptedJob)).stage === "Interrupted", "The expired PostgreSQL lease did not recover.");
     await call("POST", "/api/scientific/jobs/" + interruptedJob + "/retry", {});
@@ -179,7 +210,9 @@ try {
   assert.match(await svg.text(), /<svg/);
   assert.equal((await fetch(origin + "/api/scientific/jobs/" + document.id, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
   console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
+  console.log("PASS: report-linked analysis, source-backed measurements, screening decision persistence and reopening.");
   if (cloud) console.log("PASS: browser-role denial, workspace-scoped cancellation, stale-write rejection and PostgreSQL lease recovery with a retry.");
+  if (cloud) console.log("PASS: pgvector write, cache read, cosine RPC and project scope through PostgREST.");
 } finally {
   await Promise.all([stop(apiProcess), stop(scientificProcess)]);
   await rm(staging, { recursive: true, force: true });

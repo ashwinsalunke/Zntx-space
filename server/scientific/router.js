@@ -4,13 +4,16 @@ import { fileURLToPath } from "node:url";
 import { safeEvidenceUrl } from "../../shared/claim-evidence.js";
 import { isResearchProject } from "../../shared/project-workspace.js";
 import { SCIENCE_FILE_BYTES, SCIENCE_MAX_FILES, SCIENCE_UPLOAD_TYPE } from "../../shared/scientific-data.js";
-import { createScientificExtractor } from "../ai.js";
+import { createScientificEmbedder, createScientificExtractor } from "../ai.js";
 import { getRecord, workspaceToken } from "../storage.js";
 import { createScientificClient, SCIENCE_PARSER_VERSION } from "./client.js";
 import { createScientificFiles, decodeScientificBytes, scientificBundle } from "./files.js";
 import { createScientificJobs, sha256 } from "./jobs.js";
 import { documentResult, prepareScientificAi, reportInputs, validateScientificAi } from "./report.js";
 import { createScientificStore, scienceFailure } from "./store.js";
+import { buildIntelligencePlan, intelligenceText } from "./intelligence/plan.js";
+import { createIntelligenceEngine } from "./intelligence/engine.js";
+import { createIntelligenceVectors } from "./intelligence/vectors.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const JOB_ID = /^[a-f0-9]{64}$/;
@@ -44,10 +47,22 @@ function serialJob(row, detail = false) {
   };
   if (!detail) return summary;
   const { assets: _assets, svg: _svg, ...result } = row.result || {};
+  if (row.kind === "analysis" && row.result) {
+    const lastDecisions = new Map(result.screeningHistory.map(item => [item.studyId, item.decision]));
+    const byDocument = new Map(result.studies.map(item => [item.source.documentId, item.id]));
+    const rejected = new Set(result.measurements.filter(item => item.verificationStatus === "rejected").map(item => item.id));
+    result.contradictions = result.contradictions.map(flag => ({
+      ...flag, status: flag.readingIds.some(id => rejected.has(id))
+        || flag.evidence.some(item => ["exclude", "review"].includes(lastDecisions.get(byDocument.get(item.documentId))))
+        ? "superseded" : "review",
+    }));
+  }
   return {
     ...summary, result: row.result ? result : null,
     files: row.input.files || [],
     documentIds: row.input.documentIds || [], moleculeIds: row.input.moleculeIds || [], aiMode: row.input.aiMode || "off",
+    ...(row.kind === "analysis" ? { reportId: row.parent_id, semanticMode: row.input.semanticMode } : {}),
+    usage: row.usage_log || [],
   };
 }
 
@@ -82,7 +97,7 @@ async function calculate(job, processor, lookupDrugs, { progress, signal }) {
   };
 }
 
-async function assemble(job, store, ai, { progress, signal }) {
+async function assemble(job, store, ai, { progress, signal, recordUsage }) {
   const { documentIds, moleculeIds, aiMode, consent } = job.input;
   await progress(28, "Loading the selected evidence");
   const [documents] = await Promise.all([
@@ -96,7 +111,7 @@ async function assemble(job, store, ai, { progress, signal }) {
     const context = prepareScientificAi(documents, aiMode === "text-and-figures");
     if (context.passages.length || context.images.length) {
       await progress(60, "Checking scientific evidence with AI");
-      const extraction = validateScientificAi(await ai.generate(context, signal), context);
+      const extraction = validateScientificAi(await ai.generate(context, signal, recordUsage), context);
       Object.assign(result, extraction, {
         aiCoverage: { passages: context.passages.length, figures: context.images.length, consentAt: consent.at },
       });
@@ -115,16 +130,19 @@ export function createScientificRouter({
   env = process.env, directory = resolve(ROOT, ".data", "scientific"),
   processor = createScientificClient({ env }), ai = createScientificExtractor({ env }),
   store = createScientificStore({ directory, env }),
+  embedder = createScientificEmbedder({ env }), caches = createIntelligenceVectors({ directory, env }),
   readProject = (token, project) => getRecord(token, "projects", project),
-  openArticleXml, lookupDrugs, pollMs, now,
+  openArticleXml, lookupDrugs, findPapers, pollMs, now,
 } = {}) {
   const router = express.Router();
   const files = createScientificFiles(directory);
+  const analyze = createIntelligenceEngine({ store, discover: findPapers, embedder, caches });
   const jobs = createScientificJobs({
     store, enabled: processor.configured, pollMs, now,
     onFailure: () => console.warn("Scientific job storage is temporarily unavailable."),
     async execute(row, context) {
       if (row.kind === "report") return assemble(row, store, ai, context);
+      if (row.kind === "analysis") return analyze(row, context);
       if (row.kind === "molecule") return calculate(row, processor, lookupDrugs, context);
       await context.progress(20, "Reading and validating the original files");
       const input = await files.load(row);
@@ -134,7 +152,9 @@ export function createScientificRouter({
       return documentResult(row, parsed);
     },
   });
-  router.close = jobs.close;
+  router.close = async () => {
+    try { await jobs.close(); } finally { caches.close(); }
+  };
   router.use((req, res, next) => {
     const token = workspaceToken(req);
     req.science = { token, owner: sha256(token), project: field(req.get("X-Research-Project"), 512) };
@@ -167,6 +187,7 @@ export function createScientificRouter({
       configured: processor.configured, ready: service?.version === SCIENCE_PARSER_VERSION,
       features: { jats: !!service?.jats, datasets: !!service?.datasets, pdf: !!service?.pdf, rdkit: !!service?.rdkit, ai: ai.configured },
       storage: store.mode, maxBytes: SCIENCE_FILE_BYTES, maxFiles: SCIENCE_MAX_FILES,
+      intelligence: { local: processor.configured, publicSearch: typeof findPapers === "function", embeddings: embedder.configured },
     });
   });
 
@@ -239,6 +260,92 @@ export function createScientificRouter({
     sendJob(res, await jobs.submit(row));
   });
 
+  const intelligenceJson = express.json({ limit: "16kb", inflate: false });
+  router.post("/intelligence/plan", intelligenceJson, async (req, res) => {
+    await confirmProject(req);
+    res.json({ plan: buildIntelligencePlan(req.body) });
+  });
+
+  async function parentReport(req) {
+    const report = await owned(req);
+    if (report.kind !== "report" || report.status !== "completed" || report.project_id !== req.science.project)
+      throw scienceFailure("Open a completed report in the selected project.", 404);
+    await confirmProject(req);
+    return report;
+  }
+
+  router.get("/jobs/:id/intelligence", async (req, res) => {
+    const report = await parentReport(req);
+    const rows = await store.children(req.science.owner, req.science.project, report.id);
+    res.json({ jobs: rows.map(row => serialJob(row)) });
+  });
+
+  router.post("/jobs/:id/intelligence", intelligenceJson, async (req, res) => {
+    requireService();
+    const report = await parentReport(req);
+    const plan = buildIntelligencePlan(req.body);
+    if (plan.searchPublic && typeof findPapers !== "function") throw scienceFailure("Public literature discovery is unavailable. Select report-only research.", 503);
+    const semanticMode = req.body?.semanticMode ?? "local";
+    if (!["local", "public-metadata"].includes(semanticMode))
+      throw scienceFailure("Choose a supported embedding mode.");
+    const external = semanticMode === "public-metadata";
+    if (external && (!plan.searchPublic || req.body?.shareWithAi !== true))
+      throw scienceFailure("Authorize sending the question and public paper metadata to the external AI provider.", 403);
+    if (external && !embedder.configured)
+      throw scienceFailure("External embeddings are unavailable. Run with local ranking or configure ScrapeTx AI.", 503);
+    const fresh = field(req.body?.fresh, 64);
+    if (fresh && !/^[A-Za-z0-9-]+$/.test(fresh)) throw scienceFailure("Invalid research run identifier.");
+    const embeddingSignature = external ? embedder.signature : "";
+    const consent = external ? { scope: semanticMode, at: new Date().toISOString() } : null;
+    const documents = await reportInputs(store, req.science.owner, req.science.project, report.result.documentIds, "document");
+    const revisions = { report: report.revision, documents: documents.map(doc => doc.revision) };
+    const title = "Research intelligence · " + plan.question.slice(0, 200);
+    const row = jobRow(req.science, "analysis", title, { plan, semanticMode, consent, embeddingSignature, revisions },
+      [report.id, revisions, plan, semanticMode, embeddingSignature, fresh]);
+    sendJob(res, await jobs.submit({ ...row, parent_id: report.id }));
+  });
+
+  async function reviewAnalysis(req, res, change) {
+    const job = await owned(req);
+    if (job.kind !== "analysis" || job.project_id !== req.science.project || job.status !== "completed")
+      throw scienceFailure("Open a finished analysis in the selected project.", 404);
+    await confirmProject(req);
+    const saved = await jobs.transition(req.science.owner, job.id, row => {
+      const result = change(row.result);
+      return result ? { result } : null;
+    });
+    res.json(serialJob(saved, true));
+  }
+
+  router.patch("/jobs/:id/screening/:studyId", intelligenceJson, async (req, res) => {
+    const { decision } = req.body || {};
+    if (!["include", "exclude", "review"].includes(decision)) throw scienceFailure("Choose a screening decision.");
+    const reason = intelligenceText(req.body.reason, 400, true);
+    await reviewAnalysis(req, res, result => {
+      const study = result.studies.find(item => item.id === req.params.studyId);
+      if (!study) throw scienceFailure("This study is unavailable in the analysis.", 404);
+      const history = result.screeningHistory;
+      const last = history.findLast(item => item.studyId === study.id);
+      if (last?.decision === decision && last.reason === reason) return null;
+      if (history.length >= 192) throw scienceFailure("This analysis reached its screening history limit. Start a fresh run to make further decisions.", 409);
+      return { ...result, screeningHistory: [...history, { studyId: study.id, decision, reason, at: new Date().toISOString() }] };
+    });
+  });
+
+  router.patch("/jobs/:id/claims/:claimId", intelligenceJson, async (req, res) => {
+    const { status } = req.body || {};
+    if (!["human-verified", "rejected"].includes(status)) throw scienceFailure("Choose a valid claim review decision.");
+    await reviewAnalysis(req, res, result => {
+      const claim = result.claims.find(item => item.id === req.params.claimId);
+      if (!claim?.evidence.quote) throw scienceFailure("This claim has no passage to review.", 404);
+      if (claim.status === status) return null;
+      return {
+        ...result, claims: result.claims.map(item => item.id === claim.id
+          ? { ...item, status, review: { status, at: new Date().toISOString() } } : item),
+      };
+    });
+  });
+
   router.get("/jobs", async (req, res) => {
     await confirmProject(req);
     const rows = await store.list(req.science.owner, req.science.project);
@@ -251,12 +358,14 @@ export function createScientificRouter({
   });
   router.post("/jobs/:id/retry", async (req, res) => {
     const before = await owned(req);
-    if (before.input.aiMode && before.input.aiMode !== "off" && req.body?.shareWithAi !== true)
+    if (((before.input.aiMode && before.input.aiMode !== "off") || before.input.semanticMode === "public-metadata") && req.body?.shareWithAi !== true)
       throw scienceFailure("Confirm the same AI sharing permission before retrying this report.", 403);
     res.json(serialJob(await jobs.retry(req.science.owner, before.id)));
   });
   router.patch("/jobs/:id/measurements/:measurementId", express.json({ limit: "16kb" }), async (req, res) => {
     const job = await owned(req);
+    if (job.kind === "analysis" && job.project_id !== req.science.project)
+      throw scienceFailure("Open the analysis in the selected project.", 404);
     const { measurementId } = req.params;
     const status = req.body?.status;
     if (!["human-verified", "rejected"].includes(status)) throw scienceFailure("Choose a valid review decision.");

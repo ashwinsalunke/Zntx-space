@@ -6,6 +6,7 @@ import { WORKFLOW_SCHEMAS, validateWorkflowOutput } from "./workflow-output.js";
 import { decodeScientificBytes, validateRaster } from "./scientific/files.js";
 import { SCIENTIFIC_AI_SCHEMA } from "./scientific/report.js";
 import { createHash } from "node:crypto";
+import { providerUsage } from "./scientific/usage.js";
 
 export const AI_ASSISTANT_NAME = "ScrapeTx AI";
 // Keep deployment details in the server configuration. The public contract uses
@@ -559,7 +560,7 @@ export function createScientificExtractor({ env = process.env, fetchImpl = globa
   return {
     configured,
     signature,
-    async generate({ passages, images }, cancel) {
+    async generate({ passages, images }, cancel, recordUsage = async () => {}) {
       if (!configured) throw new AiError(503, "AI_NOT_CONFIGURED", "Scientific AI extraction requires a configured native AI connection.");
       if (!Array.isArray(images) || images.length > 2 || !Array.isArray(passages) || passages.length > 12)
         throw new AiError(400, "INVALID_INPUT", "The scientific evidence selection is too large.");
@@ -586,19 +587,79 @@ export function createScientificExtractor({ env = process.env, fetchImpl = globa
         imageParts,
       });
       const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(cancel ? [cancel] : [])]);
+      const body = JSON.stringify(request.body);
+      const wireBytes = Buffer.byteLength(body);
+      let payload;
+      let failure;
       try {
         const response = await fetchImpl(config.endpoint, {
-          method: "POST", headers: request.headers, redirect: "error", signal, body: JSON.stringify(request.body),
+          method: "POST", headers: request.headers, redirect: "error", signal, body,
         });
-        const payload = await successfulProviderPayload(response);
+        payload = await successfulProviderPayload(response);
+      } catch (error) {
+        failure = error;
+      }
+      await recordUsage(providerUsage("extraction", env, {
+        wireBytes, inputTextBytes: images.length ? 0 : wireBytes, metadata: payload?.usageMetadata,
+        outcome: payload ? "received" : "unavailable",
+      }));
+      try {
+        cancel?.throwIfAborted();
         signal.throwIfAborted();
+        if (failure) throw failure;
         return JSON.parse(providerContent(config, payload));
       } catch (error) {
-        cancel?.throwIfAborted();
         if (error instanceof AiError) throw error;
         throw new AiError(signal.aborted ? 504 : 502, "SCIENTIFIC_AI_UNAVAILABLE",
           signal.aborted ? "Scientific AI extraction timed out." : "ScrapeTx AI could not return a readable scientific extraction.");
       }
+    },
+  };
+}
+
+export const SCIENCE_VECTOR_SIZE = 768;
+
+export function createScientificEmbedder({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 18_000 } = {}) {
+  const config = aiConfig(env);
+  const model = (env.SCIENTIFIC_EMBEDDING_MODEL || "gemini-embedding-001").trim().replace(/^models\//, "");
+  const configured = config.configured && config.adapter === "google" && nativeModelPattern.test(model);
+  const signature = createHash("sha256").update("science-embeddings-v1:" + model).digest("hex");
+  return {
+    configured, signature,
+    async embed(items, cancel, recordUsage = async () => {}) {
+      if (!configured) throw new AiError(503, "AI_NOT_CONFIGURED", "Semantic embedding is unavailable.");
+      if (!Array.isArray(items) || items.length < 1 || items.length > 33 || items.some(item =>
+        typeof item.text !== "string" || !item.text.trim() || item.text.length > 3200 || !["query", "document"].includes(item.kind)))
+        throw new AiError(400, "INVALID_INPUT", "The embedding batch exceeds its input limits.");
+      const body = JSON.stringify({
+        requests: items.map(item => ({
+          model: "models/" + model, content: { parts: [{ text: item.text }] },
+          taskType: item.kind === "query" ? "RETRIEVAL_QUERY" : "RETRIEVAL_DOCUMENT",
+          outputDimensionality: SCIENCE_VECTOR_SIZE,
+        })),
+      });
+      const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":batchEmbedContents";
+      const signal = AbortSignal.any([AbortSignal.timeout(timeoutMs), ...(cancel ? [cancel] : [])]);
+      let payload;
+      try {
+        const response = await fetchImpl(endpoint, {
+          method: "POST", redirect: "error", signal,
+          headers: { "Content-Type": "application/json", "x-goog-api-key": config.apiKey }, body,
+        });
+        payload = await successfulProviderPayload(response);
+      } catch {
+        // A failed or interrupted provider request can still incur usage.
+      }
+      await recordUsage(providerUsage("embedding", env, {
+        inputTextBytes: items.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0),
+        metadata: payload?.usageMetadata, outcome: payload ? "received" : "unavailable",
+      }));
+      cancel?.throwIfAborted();
+      const vectors = !signal.aborted && Array.isArray(payload?.embeddings) && payload.embeddings.map(embedding => embedding?.values);
+      if (!Array.isArray(vectors) || vectors.length !== items.length || vectors.some(values =>
+        !Array.isArray(values) || values.length !== SCIENCE_VECTOR_SIZE || values.some(value => !Number.isFinite(value) || Math.abs(value) > 1_000_000)
+        || !values.some(value => value !== 0))) throw new AiError(502, "EMBEDDINGS_UNAVAILABLE", "The external AI connection could not return a valid embedding batch.");
+      return vectors;
     },
   };
 }

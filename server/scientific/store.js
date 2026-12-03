@@ -4,14 +4,14 @@ import { join } from "node:path";
 
 const TABLE = "zntx_scientific_jobs";
 const SUMMARY = "id,project_id,kind,title,status,stage,progress,attempt,created_at,updated_at,error";
-const MUTABLE = new Set(["title", "status", "stage", "progress", "attempt", "lease_until", "result", "error"]);
+const MUTABLE = new Set(["title", "status", "stage", "progress", "attempt", "lease_until", "result", "error", "usage_log"]);
 export const SCIENCE_MAX_JOBS = 300;
 export const SCIENCE_MAX_WORKSPACE_JOBS = 70;
 
 const sqliteSchema = "CREATE TABLE IF NOT EXISTS " + TABLE + " ("
   + "workspace_hash TEXT NOT NULL,id TEXT NOT NULL,project_id TEXT NOT NULL,kind TEXT NOT NULL,title TEXT NOT NULL,"
   + "status TEXT NOT NULL,stage TEXT NOT NULL,progress INTEGER NOT NULL,attempt INTEGER NOT NULL,revision INTEGER NOT NULL,"
-  + "input_bytes INTEGER NOT NULL,input TEXT NOT NULL,result TEXT,error TEXT,lease_until TEXT,"
+  + "input_bytes INTEGER NOT NULL,input TEXT NOT NULL,result TEXT,error TEXT,lease_until TEXT,parent_id TEXT,usage_log TEXT NOT NULL DEFAULT '[]',"
   + "created_at TEXT NOT NULL,updated_at TEXT NOT NULL,PRIMARY KEY(workspace_hash,id),"
   + "CHECK ((status='running')=(lease_until IS NOT NULL)),CHECK ((status='completed')=(result IS NOT NULL))"
   + ");"
@@ -23,14 +23,13 @@ export function scienceFailure(message, status = 400) {
   return Object.assign(new Error(message), { status });
 }
 
-function toSql(field, value) {
-  return (field === "input" || field === "result") && value !== null ? JSON.stringify(value) : value;
-}
+const jsonFields = new Set(["input", "result", "usage_log"]);
+const toSql = (field, value) => jsonFields.has(field) && value !== null ? JSON.stringify(value) : value;
 
 function fromSql(row) {
   if (!row) return null;
   const restored = { ...row };
-  for (const field of ["input", "result"]) {
+  for (const field of jsonFields) {
     if (typeof restored[field] === "string") restored[field] = JSON.parse(restored[field]);
   }
   return restored;
@@ -43,6 +42,18 @@ function sqliteOperations(directory) {
       mkdirSync(directory, { recursive: true, mode: 0o700 });
       db = new DatabaseSync(join(directory, "jobs.sqlite"));
       db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=3000; " + sqliteSchema);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const columns = new Set(db.prepare("PRAGMA table_info(" + TABLE + ")").all().map(column => column.name));
+        if (!columns.has("parent_id")) db.exec("ALTER TABLE " + TABLE + " ADD COLUMN parent_id TEXT");
+        if (!columns.has("usage_log")) db.exec("ALTER TABLE " + TABLE + " ADD COLUMN usage_log TEXT NOT NULL DEFAULT '[]'");
+        db.exec("CREATE INDEX IF NOT EXISTS scientific_parent ON " + TABLE + "(workspace_hash,parent_id,project_id,created_at DESC) WHERE parent_id IS NOT NULL; COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        db.close();
+        db = undefined;
+        throw error;
+      }
     }
     return db;
   }
@@ -51,6 +62,7 @@ function sqliteOperations(directory) {
   return {
     get: (workspace, id) => one("SELECT * FROM " + TABLE + " WHERE workspace_hash=? AND id=?", workspace, id),
     list: (workspace, project) => all("SELECT " + SUMMARY + " FROM " + TABLE + " WHERE workspace_hash=? AND project_id=? ORDER BY updated_at DESC LIMIT " + SCIENCE_MAX_WORKSPACE_JOBS, workspace, project),
+    children: (workspace, project, parent) => all("SELECT " + SUMMARY + ",parent_id FROM " + TABLE + " WHERE workspace_hash=? AND project_id=? AND parent_id=? ORDER BY created_at DESC LIMIT " + SCIENCE_MAX_WORKSPACE_JOBS, workspace, project, parent),
     usage: () => all("SELECT workspace_hash,status,input_bytes FROM " + TABLE + " LIMIT " + (SCIENCE_MAX_JOBS + 1)),
     queued: (limit) => all("SELECT * FROM " + TABLE + " WHERE status='queued' ORDER BY created_at,id LIMIT ?", limit),
     expired: (timestamp) => all("SELECT * FROM " + TABLE + " WHERE status='running' AND lease_until<=? ORDER BY lease_until LIMIT 12", timestamp),
@@ -70,16 +82,15 @@ function sqliteOperations(directory) {
   };
 }
 
-function cloudOperations({ url, key, fetchImpl }) {
+export function createScienceRest({ url, key, fetchImpl = globalThis.fetch }) {
   const base = new URL(url);
   const localHttp = base.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
   if ((!localHttp && base.protocol !== "https:") || base.username || base.password || base.pathname !== "/" || base.search || base.hash
       || !/^sb_secret_[A-Za-z0-9_-]{16,}$/.test(key)) {
     throw scienceFailure("Configure the scientific Supabase URL and a server-only secret key.", 503);
   }
-  const endpoint = new URL("/rest/v1/" + TABLE, base);
-  async function request(method, query, body, prefer = "return=representation") {
-    const target = new URL(endpoint);
+  return async function rest(path, method, query = {}, body, prefer = "return=representation") {
+    const target = new URL("/rest/v1/" + path, base);
     target.search = new URLSearchParams(query);
     let response;
     try {
@@ -94,15 +105,24 @@ function cloudOperations({ url, key, fetchImpl }) {
       throw scienceFailure("Scientific job storage could not be reached. Retry shortly.", 503);
     }
     throw scienceFailure(response.status === 404
-      ? "Apply the scientific jobs migration before using Supabase scientific storage."
-      : "Scientific job storage rejected the operation. Check the private storage settings.", 503);
+      ? "Apply the scientific migrations before using Supabase scientific storage."
+      : "Scientific storage rejected the operation. Check the private storage settings.", 503);
   }
+}
+
+function cloudOperations(options) {
+  const rest = createScienceRest(options);
+  const request = (...args) => rest(TABLE, ...args);
   const scoped = (workspace, id) => ({ workspace_hash: "eq." + workspace, id: "eq." + id });
   return {
     get: async (workspace, id) => (await request("GET", { ...scoped(workspace, id), limit: 1 }))[0] || null,
     list: (workspace, project) => request("GET", {
       workspace_hash: "eq." + workspace, project_id: "eq." + project,
       select: SUMMARY, order: "updated_at.desc", limit: SCIENCE_MAX_WORKSPACE_JOBS,
+    }),
+    children: (workspace, project, parent) => request("GET", {
+      workspace_hash: "eq." + workspace, project_id: "eq." + project, parent_id: "eq." + parent,
+      select: SUMMARY + ",parent_id", order: "created_at.desc", limit: SCIENCE_MAX_WORKSPACE_JOBS,
     }),
     usage: () => request("GET", { select: "workspace_hash,status,input_bytes", limit: SCIENCE_MAX_JOBS + 1 }),
     queued: (limit) => request("GET", { status: "eq.queued", order: "created_at.asc,id.asc", limit }),
@@ -129,6 +149,7 @@ export function createScientificStore({ directory, env = process.env, fetchImpl 
     mode,
     get: (...args) => initialize().get(...args),
     list: (...args) => initialize().list(...args),
+    children: (...args) => initialize().children(...args),
     queued: (...args) => initialize().queued(...args),
     expired: (...args) => initialize().expired(...args),
     usage: () => initialize().usage(),

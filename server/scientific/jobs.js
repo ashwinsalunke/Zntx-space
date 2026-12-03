@@ -52,6 +52,20 @@ export function createScientificJobs({ store, execute, enabled = true, pollMs = 
       const result = await execute(claim, {
         signal,
         progress: (progress, stage) => update({ progress, stage }),
+        recordUsage: async entry => {
+          const usage = [...(current.usage_log || []), { ...entry, attempt: claim.attempt }].slice(-16);
+          if (!signal.aborted) {
+            const next = await store.patch(current, { usage_log: usage });
+            if (next) { current = next; return; }
+          }
+          // Preserve observed spend after cancellation without touching the terminal status.
+          const latest = await store.get(claim.workspace_hash, claim.id);
+          if (latest?.attempt === claim.attempt && (signal.aborted || latest.status === "cancelled")) {
+            const observed = [...(latest.usage_log || []), { ...entry, attempt: claim.attempt }].slice(-16);
+            const saved = await store.patch(latest, { usage_log: observed });
+            if (latest.status === "running" && saved) current = saved;
+          }
+        },
       });
       await update({
         status: "completed", stage: "Complete", progress: 100, lease_until: null,

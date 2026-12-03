@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
 import { createScientificRouter } from "../server/scientific/router.js";
-import { createScientificExtractor } from "../server/ai.js";
+import { createScientificEmbedder, createScientificExtractor } from "../server/ai.js";
 import { createScientificStore } from "../server/scientific/store.js";
 import { sha256 } from "../server/scientific/jobs.js";
 import { prepareScientificAi, validateScientificAi } from "../server/scientific/report.js";
@@ -293,4 +293,81 @@ test("scientific PostgREST only uses the server key with explicit ownership and 
   assert.equal(requests[1][0].searchParams.get("revision"), "eq.7");
   assert.equal(requests[1][1].headers["X-Workspace-Token"], undefined);
   assert.equal(JSON.parse(requests[1][1].body).revision, 8);
+});
+
+test("report-linked intelligence records screening, exact evidence and metered public embeddings", async () => {
+  const processor = { configured: true, extract: async files => extracted(files) };
+  const title = "Optical measurement outcomes in a prospective cohort of adult volunteers";
+  const abstract = "This prospective cohort followed 120 participants. The primary endpoint was change in optical intensity. Outcomes were assessed at 12 months.";
+  const outbound = [];
+  const searches = [];
+  const embedder = createScientificEmbedder({
+    env: { AI_PROVIDER: "google", AI_MODEL: "test", AI_API_KEY: "synthetic-test-key", SCIENTIFIC_EMBEDDING_USD_PER_MTOK: "1" },
+    fetchImpl: async (url, options) => {
+      assert.equal(new URL(url).origin, "https://generativelanguage.googleapis.com");
+      const { requests } = JSON.parse(options.body);
+      outbound.push(requests.map(request => request.content.parts[0].text));
+      assert.deepEqual(requests.map(request => request.taskType), ["RETRIEVAL_QUERY", "RETRIEVAL_DOCUMENT"]);
+      return Response.json({
+        embeddings: requests.map(() => ({ values: Array.from({ length: 768 }, (_, i) => i === 2 ? 1 : 0) })),
+        usageMetadata: { promptTokenCount: 77, totalTokenCount: 77 },
+      });
+    },
+  });
+  const findPapers = async query => {
+    searches.push(query);
+    return { partial: true, retrievedAt: "2026-12-03T00:00:00.000Z",
+      sources: [{ name: "Crossref", status: "ok", returned: 1 }, { name: "Europe PMC", status: "error", code: "PROVIDER_TIMEOUT" }],
+      papers: [{ title, abstract, url: "https://doi.org/10.0000/fixture", doi: "10.0000/fixture", year: 2022, source: "Crossref" }] };
+  };
+  await withScientific({ processor, findPapers, embedder }, async ({ post, request, wait })=>{
+    const document = await wait((await post("/documents", upload)).data.id);
+    const report = await wait((await post("/reports", { documentIds: [document.id] })).data.id);
+    const parent = "/jobs/" + report.id + "/intelligence";
+    const input = { question: "High blood pressure and optical intensity outcomes", criteria: { fromYear: 2010 }, semanticMode: "public-metadata" };
+    const preview = await post("/intelligence/plan", input);
+    assert.equal(preview.status, 200);
+    assert.equal(preview.data.plan.queries.length, 2);
+    assert.equal(searches.length, 0);
+    assert.equal((await post(parent, input)).status, 403);
+    assert.equal((await post(parent, { ...input, shareWithAi: true }, { project: "research-b" })).status, 404);
+    assert.equal((await request(parent, { token: other })).status, 404);
+    const queued = await post(parent, { ...input, shareWithAi: true });
+    assert.equal(queued.status, 202);
+    assert.equal((await post(parent, { ...input, shareWithAi: true })).data.reused, true);
+    const job = await wait(queued.data.id);
+    assert.equal(job.kind, "analysis");
+    assert.equal(job.reportId, report.id);
+    assert.equal(job.result.search.partial, true);
+    assert.equal(job.result.search.activity[0].sources[1].code, "PROVIDER_TIMEOUT");
+    assert.equal(outbound.length, 1);
+    assert.equal(outbound[0].length, 2);
+    assert.ok(!outbound[0].join("\n").includes(sentence));
+    assert.equal(job.usage[0].inputTokens, 77);
+    assert.equal(job.usage[0].estimatedUsd, 0.000077);
+    assert.equal(job.usage[0].observedBillingUsd, null);
+    assert.equal(job.result.retrieval.external, "used");
+    const study = job.result.studies.find(item => item.source.doi === "10.0000/fixture");
+    assert.equal(study.design.id, "cohort");
+    assert.equal(study.ranks.semanticRank, 1);
+    assert.equal(study.methodology.find(item => item.id === "endpoint").status, "mention-found");
+    assert.equal(study.automated.decision, "include");
+    const claim = job.result.claims.find(item => item.studyId === study.id);
+    assert.ok([title, abstract].some(text => text.includes(claim.evidence.quote)));
+    const patch = (segment, data, options) => request("/jobs/" + job.id + "/" + segment, { method: "PATCH", data, ...options });
+    assert.equal((await patch("screening/" + study.id, { decision: "exclude", reason: "Review sample first" }, { project: "research-b" })).status, 404);
+    const screened = await patch("screening/" + study.id, { decision: "exclude", reason: "Review sample first" });
+    assert.equal(screened.data.result.screeningHistory[0].decision, "exclude");
+    assert.equal(screened.data.result.studies.find(item => item.id === study.id).automated.decision, "include");
+    assert.equal((await patch("claims/unknown", { status: "human-verified" })).status, 404);
+    assert.equal((await patch("claims/" + claim.id, { status: "human-verified" })).data.result.claims.find(item => item.id === claim.id).status, "human-verified");
+    const observation = job.result.measurements[0];
+    assert.equal(observation.normalized, null);
+    assert.equal((await patch("measurements/" + observation.id, { status: "rejected" })).data.result.measurements[0].verificationStatus, "rejected");
+    const fresh = await wait((await post(parent, { ...input, shareWithAi: true, fresh: "new-run" })).data.id);
+    assert.equal(fresh.usage.length, 0);
+    assert.equal(fresh.result.retrieval.semanticCacheHits, 2);
+    assert.equal(outbound.length, 1);
+    assert.equal((await request(parent)).data.jobs.length, 2);
+  });
 });
