@@ -19,6 +19,8 @@ def numeric(raw):
     if not re.fullmatch(NUMBER, raw):
         return None
     value = float(raw.replace("−", "-"))
+    if value == 0 and re.search(r"[1-9]", re.split("[eE]", raw, maxsplit=1)[0]):
+        return None
     return value if math.isfinite(value) else None
 
 
@@ -47,6 +49,8 @@ def reported_value(raw, columns=None):
             reasons.append("The uncertainty value needs review.")
     if uncertainty and error_kind == "unspecified":
         reasons.append("The source does not identify the uncertainty type.")
+    if uncertainty and columns.get("confidence_level"):
+        uncertainty["confidenceLevel"] = columns["confidence_level"]
     return value, matched["op"] or "=", uncertainty, reasons
 
 

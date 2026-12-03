@@ -79,6 +79,7 @@ class Extraction:
         self.sections = []
         self.tables = []
         self.figures = []
+        self.references = []
         self.assets = {}
         self.warnings = []
         self.cells = 0
@@ -159,6 +160,8 @@ def jats_document(file, all_files, extraction):
     # Namespaced JATS uses the same element grammar. Retain the graphic XLink attributes.
     for element in article.iter():
         element.tag = element.tag.rsplit("}", 1)[-1]
+    if article.tag in {"pmc-articleset", "article-set"} and len(article.findall("./article")) == 1:
+        article = article.find("./article")
     if article.tag != "article" or article.find("body") is None:
         raise ScienceError("The JATS file must contain a full article body.")
     meta = article.find("./front/article-meta")
@@ -220,6 +223,17 @@ def jats_document(file, all_files, extraction):
             else:
                 extraction.figure(label, caption, where, graphic=href)
                 extraction.warn("Some JATS graphics were not supplied. Their captions and references are available.")
+    for n, reference in enumerate(article.findall("./back/ref-list/ref"), 1):
+        if n > 120:
+            extraction.warn("The article bibliography was limited to its first 120 entries.")
+            break
+        doi = next((text_of(entry) for entry in reference.iter("pub-id") if entry.get("pub-id-type") == "doi"), "")
+        quote = text_of(reference)
+        if quote:
+            extraction.references.append({
+                "id": f"reference-{n}", "doi": doi, "text": clean(quote, 700),
+                "location": location(file, section=f"References · Entry {n}", anchor=clean(reference.get("id"), 160)),
+            })
     return source
 
 
@@ -367,5 +381,6 @@ def extract_bundle(payload):
         "version": lim.PARSER_VERSION, "format": primary["kind"],
         "source": {**source, **location(primary)},
         "sections": extraction.sections, "tables": extraction.tables, "figures": extraction.figures,
-        "measurements": measurements, "warnings": extraction.warnings, "assets": extraction.assets,
+        "references": extraction.references, "measurements": measurements,
+        "warnings": extraction.warnings, "assets": extraction.assets,
     }

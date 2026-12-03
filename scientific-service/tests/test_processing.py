@@ -59,6 +59,7 @@ class ScientificExtractionTest(unittest.TestCase):
         output = extract_bundle(bundle)
         self.assertEqual(output["format"], "jats")
         self.assertEqual(output["sections"][-1]["location"]["anchor"], "results")
+        self.assertEqual(output["references"][0]["location"]["anchor"], "r1")
         self.assertEqual(output["tables"][0]["method"], "supplement-dataset")
         transmission = output["measurements"][0]
         self.assertEqual(transmission["evidence"]["location"]["line"], 2)
