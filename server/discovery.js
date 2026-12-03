@@ -358,7 +358,7 @@ export function createDiscoveryRouter({
   const router = express.Router();
   const cache = new Map();
   const pending = new Map();
-  async function upstream(url, { xml = false } = {}) {
+  async function upstream(url, { xml = false, asBytes = false } = {}) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await fetchImpl(url, {
@@ -409,6 +409,7 @@ export function createDiscoveryRouter({
           );
         let length = 0;
         let body = "";
+        const bytes = [];
         const decoder = new TextDecoder();
         while (true) {
           const chunk = await reader.read();
@@ -422,8 +423,10 @@ export function createDiscoveryRouter({
               413,
             );
           }
-          body += decoder.decode(chunk.value, { stream: true });
+          if (asBytes) bytes.push(chunk.value);
+          else body += decoder.decode(chunk.value, { stream: true });
         }
+        if (asBytes) return Buffer.concat(bytes, length);
         body += decoder.decode();
         if (xml) return body;
         try {
@@ -579,7 +582,7 @@ export function createDiscoveryRouter({
         operation()
           .then((data) => {
             // Retry partial searches on the next user request rather than caching outages.
-            if (!data.partial) {
+            if (!data.partial && (!Buffer.isBuffer(data) || data.length <= 512 * 1024)) {
               cache.delete(key);
               cache.set(key, { time: Date.now(), data });
               while (cache.size > maxCacheEntries)
@@ -626,10 +629,7 @@ export function createDiscoveryRouter({
       res.json(
         await cached(`fulltext:${pmcid}`, async () =>
           parseOpenFullText(
-            await upstream(
-              `https://www.ebi.ac.uk/europepmc/webservices/rest/${pmcid}/fullTextXML`,
-              { xml: true },
-            ),
+            (await router.openArticleXml(pmcid)).toString("utf8"),
             pmcid,
           ),
         ),
@@ -638,6 +638,14 @@ export function createDiscoveryRouter({
       fail(res, error);
     }
   });
+  router.openArticleXml = (pmcid) => {
+    if (!/^PMC\d{1,12}$/.test(pmcid))
+      throw new DiscoveryError("Provide a valid PMC identifier.", "INVALID_PMCID", 400);
+    return cached("fulltext-xml:" + pmcid, () => upstream(
+      "https://www.ebi.ac.uk/europepmc/webservices/rest/" + pmcid + "/fullTextXML",
+      { xml: true, asBytes: true },
+    ));
+  };
   return router;
 }
 

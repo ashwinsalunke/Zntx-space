@@ -267,7 +267,7 @@ export function createBiomedicalRouter({
   });
 
   async function drugs(q) {
-    const endpoint = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(q)}/property/Title,MolecularFormula,MolecularWeight,CanonicalSMILES,InChIKey,IUPACName/JSON`;
+    const endpoint = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(q)}/property/Title,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey,IUPACName/JSON`;
     const data = await request("PubChem", endpoint, { empty404: true });
     if (!data) return envelope("drugs", q, [], 0);
     if (!Array.isArray(data.PropertyTable?.Properties))
@@ -331,7 +331,8 @@ export function createBiomedicalRouter({
       name: p.Title || q,
       formula: p.MolecularFormula || "",
       molecularWeight: Number(p.MolecularWeight) || null,
-      smiles: p.ConnectivitySMILES || p.CanonicalSMILES || "",
+      smiles: p.ConnectivitySMILES || p.CanonicalSMILES || p.SMILES || "",
+      isomericSmiles: p.SMILES || p.IsomericSMILES || "",
       inchiKey: p.InChIKey || "",
       iupacName: p.IUPACName || "",
       url: `https://pubchem.ncbi.nlm.nih.gov/compound/${p.CID}`,
@@ -562,6 +563,26 @@ export function createBiomedicalRouter({
       });
     }
   }
+  async function lookup(kind, q, handler) {
+    const key = kind + ":" + q;
+    const existing = cache.get(key);
+    if (existing && Date.now() - existing.time < cacheTtlMs) return existing.data;
+    if (pending.size >= 40 && !pending.has(key))
+      throw new ProviderError(SOURCES[kind][0], "SERVER_BUSY", "Too many searches are running. Please try again shortly.", 503);
+    if (!pending.has(key)) {
+      const task = handler(q)
+        .then((data) => {
+          cache.delete(key);
+          cache.set(key, { time: Date.now(), data });
+          while (cache.size > maxCacheEntries) cache.delete(cache.keys().next().value);
+          return data;
+        })
+        .finally(() => pending.delete(key));
+      pending.set(key, task);
+    }
+    return pending.get(key);
+  }
+  router.lookupDrugs = (q) => lookup("drugs", q, drugs);
   for (const [kind, handler] of Object.entries({
     drugs,
     trials,
@@ -575,29 +596,8 @@ export function createBiomedicalRouter({
           error: "Enter a search between 1 and 300 characters.",
           code: "INVALID_QUERY",
         });
-      const key = `${kind}:${q}`;
-      const cached = cache.get(key);
-      if (cached && Date.now() - cached.time < cacheTtlMs)
-        return res.json(cached.data);
-      if (pending.size >= 40 && !pending.has(key))
-        return res.status(503).json({
-          error: "Too many searches are running. Please try again shortly.",
-          code: "SERVER_BUSY",
-        });
-      if (!pending.has(key)) {
-        const task = handler(q)
-          .then((data) => {
-            cache.delete(key);
-            cache.set(key, { time: Date.now(), data });
-            while (cache.size > maxCacheEntries)
-              cache.delete(cache.keys().next().value);
-            return data;
-          })
-          .finally(() => pending.delete(key));
-        pending.set(key, task);
-      }
       try {
-        res.json(await pending.get(key));
+        res.json(await lookup(kind, q, handler));
       } catch (error) {
         res.status(error.status || 502).json({
           error: error.message || "The research provider is unavailable.",

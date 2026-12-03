@@ -5,7 +5,7 @@ import { X, ExternalLink, FileText, Search, ChevronRight, LoaderCircle, RotateCc
 import { api } from './lib.js';
 import { useProjectApi } from './useProjectApi.js';
 import { useApp } from './app-context.js';
-import { safeEvidenceUrl, evidenceMetadata, cleanClaim, enrichCitations, searchProvenance, validateSupportOutput } from '../shared/claim-evidence.js';
+import { safeEvidenceUrl, evidenceMetadata, requiresEvidenceConsent, cleanClaim, enrichCitations, searchProvenance, validateSupportOutput } from '../shared/claim-evidence.js';
 import { pdfReaderLink } from './SourcePdfReader.jsx';
 import './claim-evidence.css';
 export const EvidenceContext = createContext(null);
@@ -34,6 +34,9 @@ export function EvidenceDrawer({claim, sources, activity, onOpenPage, savedAsses
   const dialog=useRef(), heading=useId(), opener=useRef(globalThis.document?.activeElement);
   const supplied=useMemo(()=>sources.map(s=>evidenceMetadata(s)),[sources]);
   const key=JSON.stringify([claim,supplied]);
+  const [approvedEvidence, setApprovedEvidence] = useState('');
+  const consentRequired = supplied.some(requiresEvidenceConsent);
+  const consentGiven = approvedEvidence === key;
   useEffect(()=>{const node=dialog.current;if(node.showModal)node.showModal();else node.setAttribute('open','');return()=>{node.close?.();opener.current?.focus?.();};},[]);
   useEffect(()=>{
     const control=new AbortController();setBusy(false);setError('');setResult(null);setSaved(false);setCheckedCount(0);
@@ -41,13 +44,13 @@ export function EvidenceDrawer({claim, sources, activity, onOpenPage, savedAsses
       try { const validated=validateSupportOutput(JSON.stringify(savedAssessment),supplied); setResult({...savedAssessment,assessments:validated}); return; } catch { /* Recheck changed evidence instead of showing stale support. */ }
     }
     if(checks.has(key) && !retry) {setResult(checks.get(key));return;}
-    if(!claim || !supplied.some(s=>s.abstract)) return;
+    if(!claim || !supplied.some(s=>s.abstract) || (consentRequired && !consentGiven)) return;
     setBusy(true);
     (async()=>{
       let combined={claim,assessments:[]};
       for(let start=0;start<supplied.length;start+=6){
         const batch=supplied.slice(start,start+6);
-        const data=batch.some(s=>s.abstract) ? await api('/api/ai/evidence',{method:'POST',signal:control.signal,body:JSON.stringify({claim,evidence:batch})}) : {claim,assessments:batch.map(s=>({sourceId:s.id,relation:'not-assessed',quote:'',explanation:'No passage text is stored for this source.'}))};
+        const data=batch.some(s=>s.abstract) ? await api('/api/ai/evidence',{method:'POST',signal:control.signal,body:JSON.stringify({claim,evidence:batch,shareWithAi:consentGiven})}) : {claim,assessments:batch.map(s=>({sourceId:s.id,relation:'not-assessed',quote:'',explanation:'No passage text is stored for this source.'}))};
         if(control.signal.aborted)return;
         combined={...combined,...data,assessments:[...combined.assessments,...data.assessments]};
         setCheckedCount(start+batch.length);setResult(combined);
@@ -55,11 +58,15 @@ export function EvidenceDrawer({claim, sources, activity, onOpenPage, savedAsses
       checks.set(key,combined);if(checks.size>50)checks.delete(checks.keys().next().value);
     })().catch(e=>{if(!control.signal.aborted)setError(e.message);}).finally(()=>{if(!control.signal.aborted)setBusy(false);});
     return()=>control.abort();
-  },[key,retry]);
+  },[key,retry,consentRequired,consentGiven]);
   const labels={supports:'Supports this claim',partial:'Partially supports this claim','does-not-support':'Does not support this claim',contradicts:'Contradicts this claim','not-assessed':'Not assessed'};
   async function save(){setSaving(true);try{await projectApi('/api/records/notes/'+crypto.randomUUID(),{method:'PUT',body:JSON.stringify({type:'claim-evidence',title:'Evidence check: '+claim.slice(0,120),content:claim+' '+sources.map(s=>`[[cite:${s.id}]]`).join(' '),citations:supplied,assessment:result,activity:searchProvenance(activity),createdAt:new Date().toISOString()})});setSaved(true);}catch(e){setError(e.message);}finally{setSaving(false);}}
   return createPortal(<dialog ref={dialog} className="evidence-drawer" aria-labelledby={heading} onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===dialog.current)onClose();}}><div className="evidence-drawer-inner"><header><div><span>SCRAPETX · SOURCES</span><h2 id={heading}>Evidence for this claim</h2></div><button className="evidence-icon-btn" aria-label="Close evidence" onClick={onClose} autoFocus><X size={20}/></button></header><div className="evidence-drawer-tabs"><button aria-pressed={tab==='evidence'} onClick={()=>setTab('evidence')}>Evidence <span>{sources.length}</span></button><button aria-pressed={tab==='activity'} onClick={()=>setTab('activity')}>Search activity</button></div>
     <div className="evidence-drawer-body">{tab==='activity' ? <SearchActivity activity={activity} citations={sources} defaultOpen/> : <><p className="evidence-section-label">AI CLAIM</p><blockquote className="evidence-claim-quote">{claim || 'Citation selected. Inspect the source passage below.'}</blockquote>{busy && <p role="status" className="evidence-check-status"><LoaderCircle size={15} className="spin"/>Comparing this claim with the cited passages…{supplied.length>6 ? ` (${checkedCount} of ${supplied.length})` : ''}</p>}{error && <div role="alert" className="evidence-check-error">{error}<button onClick={()=>setRetry(n=>n+1)} disabled={busy}><RotateCcw size={14}/> Retry support check</button></div>}
+    {consentRequired && !consentGiven && claim && supplied.some(source => source.abstract) && <button type="button" className="btn"
+      onClick={() => { setApprovedEvidence(key); setRetry(value => value + 1); }}>
+      Share excerpts with the AI provider to check support
+    </button>}
     {sources.map((source,index)=>{const assessment=result?.assessments?.find(a=>a.sourceId===source.id);const pdf=source.pdf || source.librarySync?.provider==='mendeley';return <article className="evidence-source-card" key={source.id}><div className="evidence-source-heading"><span className="evidence-source-number">{index+1}</span><div><small>{sourceDomain(source)}</small><h3>{source.title}</h3></div></div><div className="evidence-source-meta"><span>{kindNames[evidenceKind(source)] || 'Source passage'}</span><span>{source.page ? `PDF page ${source.page}` : 'PDF page unavailable'}</span></div>
       <p className={'evidence-support-label relation-'+(assessment?.relation || 'pending')}>{assessment ? 'AI assessment · '+labels[assessment.relation] : source.abstract ? 'Cited source · support not checked yet' : 'Metadata only · no passage stored'}</p>
       {assessment?.quote && <><p className="evidence-section-label">MATCHED PASSAGE</p><blockquote className="evidence-passage"><mark>{assessment.quote}</mark></blockquote><small>Exact wording matched in the supplied {kindNames[evidenceKind(source)]?.toLowerCase() || 'text'}.</small></>}

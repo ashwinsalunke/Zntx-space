@@ -279,9 +279,11 @@ function NotebookDocument({ id }) {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
+  const [approvedNotebook, setApprovedNotebook] = useState("");
+  const consentGiven = !!record && approvedNotebook === record.id;
   async function generate(e) {
     e.preventDefault();
-    if (!prompt.trim() || aiBusy) return;
+    if (!prompt.trim() || aiBusy || !consentGiven) return;
     const c = new AbortController();
     operation.current = c;
     setAiBusy(true);
@@ -294,6 +296,7 @@ function NotebookDocument({ id }) {
         signal: c.signal,
         body: JSON.stringify({
           task: "draft",
+          shareWithAi: true,
           prompt: `Help develop this research notebook. User request: ${prompt}\n\nCurrent writing (excerpt):\n${documentMarkdown(snapshot.document).slice(0, 16000)}\n\nUse only supplied abstracts for factual source claims. Never invent experiments, results or references. Provide text the user can review and append. If evidence is insufficient, state what they need to find next.`,
           evidence: (snapshot.sources || []).slice(0, 12).map((s) => ({
             ...evidenceMetadata({...s,id:s.evidenceId,abstract:(s.abstract || '').slice(0,5000)}),
@@ -429,7 +432,7 @@ function NotebookDocument({ id }) {
                 onChange={(e) => setPrompt(e.target.value)}
                 placeholder="Suggest an outline, explain a finding, or improve this draft…"
               />
-              <Button primary type="submit" disabled={aiBusy || !prompt.trim()}>
+              <Button primary type="submit" disabled={aiBusy || !prompt.trim() || !consentGiven}>
                 {aiBusy ? "Working…" : "Ask ScrapeTx AI"}
               </Button>
               {aiBusy && (
@@ -445,6 +448,10 @@ function NotebookDocument({ id }) {
                 </Button>
               )}
             </div>
+            <label className="zai-consent">
+              <input type="checkbox" checked={consentGiven} onChange={event => setApprovedNotebook(event.target.checked ? record.id : "")} />
+              Allow sharing a notebook excerpt and selected sources with the configured AI provider.
+            </label>
           </form>
           <div className="nb-ai-examples">
             {[

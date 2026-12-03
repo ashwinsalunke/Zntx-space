@@ -204,3 +204,5 @@
     transition: none;
   }
 }
+.zai-consent { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 12px; font-size: 13px; }
+.zai-consent input { margin-top: 3px; accent-color: var(--sage-ink, #3e5b4e); }

@@ -1273,3 +1273,16 @@ test('claim evidence failures and unconfigured service never fabricate support o
   const bad=await serve(t,{env,fetchImpl:async()=>new Response(JSON.stringify({secret:env.AI_API_KEY}),{status:403})});
   const failure=await bad.evidence({claim:'A supports B.',evidence});const body=await failure.json();assert.equal(failure.status,502);assert.ok(!JSON.stringify(body).includes(env.AI_API_KEY));assert.equal(body.assessments,undefined);
 });
+
+test("uploaded document excerpts require approval before any provider call", async t => {
+  let calls = 0;
+  const responseText = "The supplied study reports an uncertain association [[cite:page-4]].";
+  const service = await serve(t, { env: googleEnv, fetchImpl: async () => { calls++; return nativeCompletion(responseText); } });
+  const privatePage = { ...evidence[0], id: "page-4", url: "", kind: "pdf-page", page: 4 };
+  const input = { task: "explain", prompt: "Summarize this reading", evidence: [privatePage] };
+  assert.equal((await service.post(input)).status, 403);
+  assert.equal((await service.evidence({ claim: "The study reported an association.", evidence: [privatePage] })).status, 403);
+  assert.equal(calls, 0);
+  assert.equal((await service.post({ ...input, shareWithAi: true })).status, 200);
+  assert.equal(calls, 1);
+});

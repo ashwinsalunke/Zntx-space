@@ -4,6 +4,10 @@ export const normalizeEvidenceText = value => String(value || '').replace(/\s+/g
 export function safeEvidenceUrl(value) {
   try { const u = new URL(value); return ['https:','http:'].includes(u.protocol) && !u.username && !u.password ? u.href : ''; } catch { return ''; }
 }
+export function requiresEvidenceConsent(source) {
+  return ["pdf-page", "document-text"].includes(source?.kind)
+    && (source.librarySync?.provider === "mendeley" || (!safeEvidenceUrl(source.pdf) && !safeEvidenceUrl(source.url)));
+}
 export function evidenceMetadata(source) {
   const abstract = String(source.abstract || source.evidenceText || '').slice(0,12000);
   const page = Number.isInteger(source.page) && source.page > 0 && source.page <= 20000 ? source.page : null;

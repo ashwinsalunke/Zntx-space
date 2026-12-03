@@ -359,6 +359,9 @@ test(
       await wait(() => notes.get(id)?.title === "Recovery draft", "retry save");
       await click(button("Ask AI"));
       await fill(document.querySelector("#notebook-ai"), "Suggest an outline");
+      assert.equal(button("Ask ScrapeTx AI").disabled, true);
+      await click(document.querySelector(".zai-consent input"));
+      assert.equal(button("Ask ScrapeTx AI").disabled, false);
       await click(button("Ask ScrapeTx AI"));
       await wait(() => button("Append to notebook"), "AI preview");
       assert.doesNotMatch(notes.get(id).content, /Proposed outline/);

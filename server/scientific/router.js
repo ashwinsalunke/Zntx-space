@@ -1,0 +1,302 @@
+import express from "express";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { safeEvidenceUrl } from "../../shared/claim-evidence.js";
+import { isResearchProject } from "../../shared/project-workspace.js";
+import { SCIENCE_FILE_BYTES, SCIENCE_MAX_FILES, SCIENCE_UPLOAD_TYPE } from "../../shared/scientific-data.js";
+import { createScientificExtractor } from "../ai.js";
+import { getRecord, workspaceToken } from "../storage.js";
+import { createScientificClient, SCIENCE_PARSER_VERSION } from "./client.js";
+import { createScientificFiles, decodeScientificBytes, scientificBundle } from "./files.js";
+import { createScientificJobs, sha256 } from "./jobs.js";
+import { documentResult, prepareScientificAi, reportInputs, validateScientificAi } from "./report.js";
+import { createScientificStore, scienceFailure } from "./store.js";
+
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const JOB_ID = /^[a-f0-9]{64}$/;
+
+function field(value, max, fallback = "") {
+  if (value === undefined || value === "") return fallback;
+  if (typeof value !== "string" || value.length > max || /[\u0000-\u001f\u007f]/.test(value))
+    throw scienceFailure("A scientific input field is invalid or exceeds its length limit.");
+  return value.trim() || fallback;
+}
+
+function ids(value, max, required) {
+  if (!Array.isArray(value) || value.length < (required ? 1 : 0) || value.length > max
+      || value.some(id => typeof id !== "string" || !JOB_ID.test(id)))
+    throw scienceFailure("Choose up to four documents and three completed molecular calculations.");
+  return [...new Set(value)].sort();
+}
+
+function jobRow(scope, kind, title, input, digest, bytes = 0) {
+  return {
+    workspace_hash: scope.owner, project_id: scope.project, kind, title, input, input_bytes: bytes,
+    id: sha256(JSON.stringify([SCIENCE_PARSER_VERSION, kind, scope.project, digest])),
+  };
+}
+
+function serialJob(row, detail = false) {
+  const summary = {
+    id: row.id, kind: row.kind, title: row.title, projectId: row.project_id, status: row.status,
+    progress: row.progress, stage: row.stage, error: row.error, attempt: row.attempt,
+    createdAt: row.created_at, updatedAt: row.updated_at, canRetry: row.attempt < 3 && ["failed", "cancelled"].includes(row.status),
+  };
+  if (!detail) return summary;
+  const { assets: _assets, svg: _svg, ...result } = row.result || {};
+  return {
+    ...summary, result: row.result ? result : null,
+    files: row.input.files || [],
+    documentIds: row.input.documentIds || [], moleculeIds: row.input.moleculeIds || [], aiMode: row.input.aiMode || "off",
+  };
+}
+
+async function calculate(job, processor, lookupDrugs, { progress, signal }) {
+  let { smiles, label } = job.input;
+  let source = { provider: "Supplied structure", url: "", identity: "SMILES SHA-256" };
+  if (job.input.cid) {
+    await progress(24, "Resolving the compound record");
+    const response = await lookupDrugs(job.input.query);
+    const match = response.results.find(compound => String(compound.cid) === job.input.cid);
+    if (!match?.smiles) throw scienceFailure("This compound no longer returns a matching source structure. Choose it again from the lookup.", 404);
+    signal.throwIfAborted();
+    smiles = match.isomericSmiles || match.smiles;
+    label = match.name || label;
+    source = {
+      provider: "PubChem", identity: "CID " + match.cid, url: "https://pubchem.ncbi.nlm.nih.gov/compound/" + match.cid,
+      inchiKey: match.inchiKey || null, retrievedAt: response.retrievedAt,
+      notation: match.isomericSmiles ? "Isomeric SMILES" : "Connectivity SMILES",
+      chemblId: /^CHEMBL\d+$/i.test(match.chemblId || "") ? match.chemblId : null,
+    };
+  }
+  await progress(55, "Validating and calculating descriptors");
+  const output = await processor.molecule(smiles, signal);
+  if (!Array.isArray(output.properties) || output.properties.some(property => !Number.isFinite(property.value))
+      || typeof output.svg !== "string" || !output.svg.includes("<svg") || Buffer.byteLength(output.svg) > 250_000)
+    throw scienceFailure("The structure result was incomplete.", 502);
+  const evidence = { ...source, smiles, digest: sha256(smiles) };
+  return {
+    ...output, title: field(label, 320, "Molecular calculation"),
+    properties: output.properties.map(property => ({ ...property, dataKind: "calculated", evidence })),
+    source: evidence, dataKind: "calculated", figureId: "structure",
+  };
+}
+
+async function assemble(job, store, ai, { progress, signal }) {
+  const { documentIds, moleculeIds, aiMode, consent } = job.input;
+  await progress(28, "Loading the selected evidence");
+  const [documents] = await Promise.all([
+    reportInputs(store, job.workspace_hash, job.project_id, documentIds, "document"),
+    reportInputs(store, job.workspace_hash, job.project_id, moleculeIds, "molecule"),
+  ]);
+  const result = { title: job.title, documentIds, moleculeIds, warnings: [], measurements: [], figureLabels: [], aiMode };
+  if (aiMode !== "off") {
+    if (consent?.scope !== aiMode || consent.provider !== "google" || !ai.configured || job.input.aiSignature !== ai.signature)
+      throw scienceFailure("The scientific AI connection has changed. Create a new report to authorize sharing again.", 409);
+    const context = prepareScientificAi(documents, aiMode === "text-and-figures");
+    if (context.passages.length || context.images.length) {
+      await progress(60, "Checking scientific evidence with AI");
+      const extraction = validateScientificAi(await ai.generate(context, signal), context);
+      Object.assign(result, extraction, {
+        aiCoverage: { passages: context.passages.length, figures: context.images.length, consentAt: consent.at },
+      });
+    } else {
+      result.warnings.push("The selected sources have no eligible excerpts or figure previews for AI extraction.");
+    }
+    if (aiMode === "text-and-figures" && !context.images.length)
+      result.warnings.push("The selected sources supplied no figure preview within the AI image limits.");
+    if (result.omitted) result.warnings.push(result.omitted + " unlinked or duplicate AI proposals were omitted.");
+  }
+  await progress(90, "Saving the report and its evidence links");
+  return result;
+}
+
+export function createScientificRouter({
+  env = process.env, directory = resolve(ROOT, ".data", "scientific"),
+  processor = createScientificClient({ env }), ai = createScientificExtractor({ env }),
+  store = createScientificStore({ directory, env }),
+  readProject = (token, project) => getRecord(token, "projects", project),
+  openArticleXml, lookupDrugs, pollMs, now,
+} = {}) {
+  const router = express.Router();
+  const files = createScientificFiles(directory);
+  const jobs = createScientificJobs({
+    store, enabled: processor.configured, pollMs, now,
+    onFailure: () => console.warn("Scientific job storage is temporarily unavailable."),
+    async execute(row, context) {
+      if (row.kind === "report") return assemble(row, store, ai, context);
+      if (row.kind === "molecule") return calculate(row, processor, lookupDrugs, context);
+      await context.progress(20, "Reading and validating the original files");
+      const input = await files.load(row);
+      await context.progress(41, "Extracting sections, tables and figures");
+      const parsed = await processor.extract(input, context.signal);
+      await context.progress(86, "Checking value and source locations");
+      return documentResult(row, parsed);
+    },
+  });
+  router.close = jobs.close;
+  router.use((req, res, next) => {
+    const token = workspaceToken(req);
+    req.science = { token, owner: sha256(token), project: field(req.get("X-Research-Project"), 512) };
+    res.set({ "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    next();
+  });
+
+  async function confirmProject(req) {
+    const { token, project } = req.science;
+    if (project && !isResearchProject(await readProject(token, project)))
+      throw scienceFailure("Choose a project in your workspace.", 404);
+  }
+  async function owned(req) {
+    if (!JOB_ID.test(req.params.id || "")) throw scienceFailure("Invalid scientific job identifier.");
+    const job = await store.get(req.science.owner, req.params.id);
+    if (!job) throw scienceFailure("This scientific job is unavailable in your workspace.", 404);
+    return job;
+  }
+  function requireService() {
+    if (!processor.configured) throw scienceFailure("Set up and start the private scientific service to process files or build reports.", 503);
+  }
+  function sendJob(res, submission) {
+    res.status(submission.reused ? 200 : 202).json({ ...serialJob(submission.row), reused: submission.reused });
+  }
+
+  router.get("/status", async (_req, res) => {
+    let service = null;
+    if (processor.configured) service = await processor.health().catch(() => null);
+    res.json({
+      configured: processor.configured, ready: service?.version === SCIENCE_PARSER_VERSION,
+      features: { jats: !!service?.jats, datasets: !!service?.datasets, pdf: !!service?.pdf, rdkit: !!service?.rdkit, ai: ai.configured },
+      storage: store.mode, maxBytes: SCIENCE_FILE_BYTES, maxFiles: SCIENCE_MAX_FILES,
+    });
+  });
+
+  let uploading = 0;
+  router.post("/documents", (req, res, next) => {
+    requireService();
+    if (uploading >= 3) throw scienceFailure("Scientific uploads are busy. Retry shortly.", 429);
+    uploading++;
+    const deadline = setTimeout(() => { if (!req.complete) req.destroy(); }, 30_000);
+    deadline.unref();
+    res.once("close", () => { clearTimeout(deadline); uploading--; });
+    next();
+  }, express.json({ type: SCIENCE_UPLOAD_TYPE, limit: "12mb", inflate: false }), express.json({ limit: "16kb" }), async (req, res) => {
+    await confirmProject(req);
+    const body = req.body;
+    const pmcid = field(body?.pmcid, 16).toUpperCase();
+    let incoming;
+    if (pmcid) {
+      if (!/^PMC\d{1,12}$/.test(pmcid) || body.files !== undefined)
+        throw scienceFailure("Provide one PMC identifier or an upload bundle.");
+      const raw = await openArticleXml(pmcid);
+      incoming = [{ name: pmcid + ".xml", data: raw.toString("base64") }];
+    } else {
+      if (body?.authorized !== true) throw scienceFailure("Confirm you have permission to process these files.", 403);
+      incoming = body.files;
+    }
+    const bundle = scientificBundle(incoming);
+    const primary = bundle.manifest.find(file => file.mediaType === "application/xml")
+      || bundle.manifest.find(file => file.mediaType === "application/pdf") || bundle.manifest[0];
+    const digest = bundle.manifest.map(file => [
+      file.sha256, file.mediaType, bundle.manifest.length > 1 ? file.name : "",
+    ]);
+    const row = jobRow(req.science, "document", primary.name, { files: bundle.manifest, pmcid }, [pmcid, digest], bundle.size);
+    sendJob(res, await jobs.submit(row, () => files.save(row, bundle.files)));
+  });
+
+  router.post("/molecules", express.json({ limit: "16kb" }), async (req, res) => {
+    requireService();
+    await confirmProject(req);
+    const smiles = field(req.body?.smiles, 1200);
+    const cid = field(req.body?.cid, 16);
+    const query = field(req.body?.query, 300);
+    if ((!cid && !smiles) || (cid && (smiles || !query || !/^[1-9]\d{0,11}$/.test(cid))))
+      throw scienceFailure("Supply one SMILES string or select an exact PubChem search result.");
+    const label = field(req.body?.label, 160, cid ? "PubChem CID " + cid : "Molecular calculation");
+    const input = { smiles, label, cid, query };
+    const row = jobRow(req.science, "molecule", label, input, [smiles, cid, query]);
+    sendJob(res, await jobs.submit(row));
+  });
+
+  router.post("/reports", express.json({ limit: "16kb" }), async (req, res) => {
+    requireService();
+    await confirmProject(req);
+    const body = req.body;
+    const documentIds = ids(body?.documentIds, 4, true);
+    const moleculeIds = ids(body?.moleculeIds ?? [], 3, false);
+    const aiMode = body?.aiMode ?? "off";
+    if (!["off", "text", "text-and-figures"].includes(aiMode)) throw scienceFailure("Choose a valid report extraction mode.");
+    if (aiMode !== "off" && body?.shareWithAi !== true) throw scienceFailure("Authorize which source content this job may share with the external AI provider.", 403);
+    if (aiMode !== "off" && !ai.configured) throw scienceFailure("AI extraction is unavailable. Build a local report or configure ScrapeTx AI.", 503);
+    await Promise.all([
+      reportInputs(store, req.science.owner, req.science.project, documentIds, "document"),
+      reportInputs(store, req.science.owner, req.science.project, moleculeIds, "molecule"),
+    ]);
+    const title = field(body?.title, 200, "Scientific report");
+    const aiSignature = aiMode === "off" ? "" : ai.signature;
+    const consent = aiMode === "off" ? null : { provider: "google", scope: aiMode, at: new Date().toISOString() };
+    const row = jobRow(req.science, "report", title, { documentIds, moleculeIds, aiMode, aiSignature, consent },
+      [documentIds, moleculeIds, aiMode, aiSignature]);
+    sendJob(res, await jobs.submit(row));
+  });
+
+  router.get("/jobs", async (req, res) => {
+    await confirmProject(req);
+    const rows = await store.list(req.science.owner, req.science.project);
+    res.json({ jobs: rows.map(row => serialJob(row)) });
+  });
+  router.get("/jobs/:id", async (req, res) => res.json(serialJob(await owned(req), true)));
+  router.post("/jobs/:id/cancel", async (req, res) => {
+    const id = (await owned(req)).id;
+    res.json(serialJob(await jobs.cancel(req.science.owner, id)));
+  });
+  router.post("/jobs/:id/retry", async (req, res) => {
+    const before = await owned(req);
+    if (before.input.aiMode && before.input.aiMode !== "off" && req.body?.shareWithAi !== true)
+      throw scienceFailure("Confirm the same AI sharing permission before retrying this report.", 403);
+    res.json(serialJob(await jobs.retry(req.science.owner, before.id)));
+  });
+  router.patch("/jobs/:id/measurements/:measurementId", express.json({ limit: "16kb" }), async (req, res) => {
+    const job = await owned(req);
+    const { measurementId } = req.params;
+    const status = req.body?.status;
+    if (!["human-verified", "rejected"].includes(status)) throw scienceFailure("Choose a valid review decision.");
+    const saved = await jobs.transition(req.science.owner, job.id, row => {
+      const measurements = row.result?.measurements;
+      const reading = measurements?.find(item => item.id === measurementId);
+      if (!reading) throw scienceFailure("This measurement is unavailable in the scientific result.", 404);
+      if (reading.verificationStatus === status) return null;
+      if (status === "human-verified" && (!Number.isFinite(reading.value) || !reading.unit || !reading.evidence.quote))
+        throw scienceFailure("A source match requires an explicit numeric value, original unit and evidence.", 422);
+      return { result: {
+        ...row.result,
+        measurements: measurements.map(item => item.id === measurementId
+          ? { ...item, verificationStatus: status, review: { at: new Date().toISOString(), status } }
+          : item),
+      } };
+    });
+    res.json(serialJob(saved, true));
+  });
+  router.get("/jobs/:id/files/:fileId", async (req, res) => {
+    const row = await owned(req);
+    const file = row.input.files?.find(item => item.id === req.params.fileId);
+    const asset = row.result?.assets?.[req.params.fileId];
+    const headers = { "Content-Security-Policy": "default-src 'none'; sandbox", "Cross-Origin-Resource-Policy": "same-origin" };
+    res.set(headers);
+    if (file) {
+      const source = (await files.load(row)).find(item => item.id === file.id);
+      return res.attachment(file.name).type(file.mediaType).send(decodeScientificBytes(source.data, file.size));
+    }
+    if (row.kind === "molecule" && req.params.fileId === "structure" && row.result?.svg)
+      return res.type("image/svg+xml").send(row.result.svg);
+    if (req.params.fileId.startsWith("figure-") && asset?.mediaType === "image/png")
+      return res.type("image/png").send(decodeScientificBytes(asset.data, 1024 * 1024));
+    throw scienceFailure("This scientific file is unavailable in your workspace.", 404);
+  });
+  router.use((error, _req, res, next) => {
+    if (error.type === "entity.too.large") return res.status(413).json({ error: "The scientific upload exceeds the 8 MiB combined file limit." });
+    if (error.type === "entity.parse.failed") return res.status(400).json({ error: "Send a valid scientific request." });
+    if (!error.status) return next(error);
+    res.status(error.status).json({ error: error.message });
+  });
+  return router;
+}

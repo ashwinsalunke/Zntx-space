@@ -1,5 +1,5 @@
 import { EvidenceScope, useClaimEvidence, SearchActivity, sourceDomain } from "./ClaimEvidence.jsx";
-import { citedSentences, evidenceMetadata, searchProvenance, stripCitationMarkers } from "../shared/claim-evidence.js";
+import { citedSentences, evidenceMetadata, requiresEvidenceConsent, searchProvenance, stripCitationMarkers } from "../shared/claim-evidence.js";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -112,12 +112,15 @@ export default function AiPanel({
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
   const [actionMessage, setActionMessage] = useState("");
+  const [approvedEvidence, setApprovedEvidence] = useState("");
   const controller = useRef(null);
   const checkController = useRef(null);
   const requestId = useRef(0);
   const autoAttempt = useRef("");
   const prefix = useId();
   const evidenceKey = JSON.stringify(evidence);
+  const consentRequired = evidence.some(requiresEvidenceConsent);
+  const consentGiven = approvedEvidence === evidenceKey;
 
   async function checkStatus() {
     checkController.current?.abort();
@@ -156,7 +159,7 @@ export default function AiPanel({
   }, [task, prompt, evidenceKey]);
 
   async function generate() {
-    if (busy || !prompt?.trim()) return;
+    if (busy || !prompt?.trim() || (consentRequired && !consentGiven)) return;
     const id = ++requestId.current;
     const next = new AbortController();
     controller.current?.abort();
@@ -172,6 +175,7 @@ export default function AiPanel({
         body: JSON.stringify({
           task,
           prompt,
+          ...(consentRequired ? { shareWithAi: consentGiven } : {}),
           evidence: evidence.map((source, index) => ({
             ...evidenceMetadata(source),
             id: String(index + 1),
@@ -210,11 +214,11 @@ export default function AiPanel({
 
   useEffect(() => {
     const key = task + prompt + evidenceKey;
-    if (autoGenerate && status?.configured && autoAttempt.current !== key) {
+    if (autoGenerate && !consentRequired && status?.configured && autoAttempt.current !== key) {
       autoAttempt.current = key;
       generate();
     }
-  }, [autoGenerate, status?.configured, task, prompt, evidenceKey]);
+  }, [autoGenerate, status?.configured, task, prompt, evidenceKey, consentRequired]);
 
   const configured = status?.configured === true;
   const sources = result?.citations || [];
@@ -287,11 +291,15 @@ export default function AiPanel({
           Select up to 24 papers for one AI request.
         </p>
       )}
+      {configured && consentRequired && <label className="zai-consent">
+        <input type="checkbox" checked={consentGiven} onChange={event => setApprovedEvidence(event.target.checked ? evidenceKey : "")} />
+        Allow sharing these document excerpts with the configured AI provider.
+      </label>}
       <div className="zai-controls">
         <button
           className="zai-generate"
           onClick={generate}
-          disabled={!configured || busy || !prompt?.trim() || excessive}
+          disabled={!configured || busy || !prompt?.trim() || excessive || (consentRequired && !consentGiven)}
         >
           {busy ? (
             <LoaderCircle

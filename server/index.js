@@ -28,6 +28,7 @@ import { createGoogleSearchRouter } from "./google-search.js";
 import { createLibrarySyncRouter } from "./library-sync.js";
 import { createDockingRouter } from "./docking.js";
 import { createProjectWriter } from "./project-context.js";
+import { createScientificRouter } from "./scientific/router.js";
 const writeProjectRecord = createProjectWriter({ getRecord, putRecord });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = express();
@@ -60,9 +61,10 @@ app.use("/api", (req, res, next) => {
 const rates = new Map();
 app.use("/api", (req, res, next) => {
   const paid = /^\/ai\/(?:generate|evidence)\/?$/i.test(req.path);
-  const key = (req.ip || "local") + (paid ? ":ai-generate" : ":research");
-  const max = paid ? 30 : 300;
-  const windowMs = paid ? 3600000 : 60000;
+  const scientificReport = req.method === "POST" && /^\/scientific\/(?:reports|jobs\/[a-f0-9]{64}\/retry)\/?$/.test(req.path);
+  const key = (req.ip || "local") + (paid ? ":ai-generate" : scientificReport ? ":scientific-reports" : ":research");
+  const max = paid || scientificReport ? 30 : 300;
+  const windowMs = paid || scientificReport ? 3600000 : 60000;
   const now = Date.now();
   let rate = rates.get(key);
   if (!rate || now - rate.start > windowMs) {
@@ -107,6 +109,12 @@ app.use("/api/source-pdf", createPublicPdfRouter());
 app.use("/api/biomedical", biomedicalRouter);
 const dockingRouter = createDockingRouter();
 app.use("/api/docking", dockingRouter);
+const scientificRouter = createScientificRouter({
+  directory: process.env.SCIENTIFIC_DATA_DIR || undefined,
+  openArticleXml: discoveryRouter.openArticleXml,
+  lookupDrugs: biomedicalRouter.lookupDrugs,
+});
+app.use("/api/scientific", scientificRouter);
 // Stop native calculations if this server exits or the development watcher restarts it.
 process.once("exit", () => { dockingRouter.close(); });
 let dockingShutdown = false;
@@ -115,7 +123,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => {
   dockingShutdown = true;
   const forced = setTimeout(() => process.exit(1), 3000);
   forced.unref();
-  dockingRouter.close().finally(() => { clearTimeout(forced); process.exit(0); });
+  Promise.allSettled([dockingRouter.close(), scientificRouter.close()]).finally(() => { clearTimeout(forced); process.exit(0); });
 });
 app.use("/api/ai", aiRouter);
 app.use("/api/discovery", discoveryRouter);
