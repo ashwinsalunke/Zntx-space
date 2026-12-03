@@ -24,6 +24,8 @@ Open **http://127.0.0.1:5173**. The API runs at **http://127.0.0.1:5180**. No lo
 
 For a built server, run `npm run build` and `npm start`, then open port 5180. See [deployment instructions](docs/deployment.md) for Supabase, Docker, and hosted settings.
 
+**Scientific Report** processes authorized JATS XML, PDFs and supplementary datasets using a private Python service. It retains source locations for extracted values and figures, provides RDKit calculations and builds interactive graphs from selected evidence. See the [scientific processing setup and verification guide](docs/scientific-processing.md).
+
 ## Research tools
 
 The home search offers 13 source shortcuts in a horizontal rail, with Show all to expand it. The tool selector opens Deep Research, a systematic screening project, an evidence report, or biomedical search. Recently saved sources link back to their originals. Recent search queries can be permanently deleted individually (including duplicate history entries), or cleared together, without deleting saved sources.

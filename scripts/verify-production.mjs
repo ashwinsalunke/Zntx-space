@@ -30,7 +30,7 @@ try {
     try { if ((await fetch(base + '/api/health')).ok) break; } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  for (const route of ['/projects','/projects/screening','/research-workflow','/concepts','/notebooks','/notebooks/example','/library?folder=example&tab=notebooks']) {
+  for (const route of ['/projects','/projects/screening','/research-workflow','/scientific-report','/concepts','/notebooks','/notebooks/example','/library?folder=example&tab=notebooks']) {
     const page = await fetch(base + route);
     assert.equal(page.status, 200); assert.match(await page.text(), /<div id="root">/);
   }
@@ -80,6 +80,9 @@ try {
   console.log('PASS: shared project creation, draft association, legacy autosaves, explicit notebook attachment and project workspace isolation.');
   const config = await (await fetch(base + '/api/config')).json();
   assert.equal(config.cloud, false, 'Production smoke must not use real cloud credentials');
+  const scientific = await call(owner, 'GET', '/api/scientific/status');
+  assert.equal(scientific.ready, false);
+  assert.equal((await fetch(base + '/api/scientific/jobs')).status, 401);
   console.log('PASS: isolated production startup, deep links, provider assets, JSON API 404s, asset 404s, workspace-token and origin checks.');
 } finally {
   if (child && child.exitCode === null) { child.kill('SIGTERM'); await new Promise(resolve => child.once('exit', resolve)); }
