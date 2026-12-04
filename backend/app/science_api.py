@@ -10,7 +10,7 @@ from starlette.responses import JSONResponse
 from .ai import private_credential
 from .config import INTERNAL_TOKEN, LOOPBACK, origin
 from .core import APIError, request_json, sha256, utc_now, workspace_token
-from .jobs import JOB_ID, PARSER_VERSION, SOURCE_BYTES, JobRunner, field, new_job, serial_job
+from .jobs import DELEGATED_KINDS, JOB_ID, PARSER_VERSION, SOURCE_BYTES, JobRunner, field, new_job, serial_job
 from .science_storage import ScientificJobs
 from .scientific_report import assemble_report, extraction_signature, report_inputs
 from .workspace import is_project
@@ -49,11 +49,23 @@ class ScienceAPI:
         self.store = ScientificJobs(settings, client)
         self.native = settings.values.get("SCRAPETX_PYTHON_SCIENCE") == "1"
         self.runner = JobRunner(settings, self.store, self.run_job, native=bool(self.base),
-                                kind=None if self.native else "molecule", concurrency=2 if self.native else 1)
+                                kind=None if self.native else "molecule", concurrency=2 if self.native else 1,
+                                delegate_ready=self.delegate_ready)
 
     @property
     def ai_enabled(self):
         return self.ai.config.configured and self.ai.config.adapter == "google"
+
+    async def delegate_ready(self):
+        if not self.legacy:
+            return False
+        try:
+            async with self.private.stream("GET", self.legacy + "/_private/scientific/ready",
+                                           headers={"X-Scrapetx-Internal": self.key}, timeout=2,
+                                           follow_redirects=False) as response:
+                return response.status_code == 204
+        except httpx.RequestError:
+            return False
 
     async def processor(self, route, payload=None):
         if not self.base:
@@ -224,7 +236,7 @@ class ScienceAPI:
         except ValidationError as exc:
             raise APIError(400, "Invalid private scientific job request.") from exc
         files = data.get("files")
-        if (packet.kind not in {"document", "analysis", "figure"} or (packet.kind == "document") != (files is not None)
+        if (packet.kind not in DELEGATED_KINDS or (packet.kind == "document") != (files is not None)
                 or (packet.kind == "document") == bool(packet.parent_id) or packet.kind != "document" and packet.input_bytes):
             raise APIError(400, "Invalid private scientific job request.")
         if not self.base:

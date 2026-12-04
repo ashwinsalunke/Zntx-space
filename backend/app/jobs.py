@@ -19,6 +19,7 @@ from .science_storage import MAX_JOBS, MAX_WORKSPACE_JOBS, ScientificJobs
 LOGGER = logging.getLogger("scrapetx.jobs")
 ACTIVE = {"queued", "running"}
 RETRYABLE = {"failed", "cancelled"}
+DELEGATED_KINDS = {"document", "analysis", "figure"}
 JOB_ID = re.compile(r"[a-f0-9]{64}\Z")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 SOURCE_BYTES = 8 * 1024 * 1024
@@ -118,7 +119,8 @@ class LostLease(Exception):
 
 
 class JobRunner:
-    def __init__(self, settings, store: ScientificJobs, execute, *, native, kind=None, concurrency=2, deadline=120):
+    def __init__(self, settings, store: ScientificJobs, execute, *, native, kind=None, concurrency=2, deadline=120,
+                 delegate_ready=None):
         self.jobs = store
         self.directory = settings.scientific_directory
         self.execute = execute
@@ -126,6 +128,7 @@ class JobRunner:
         self.kind = kind
         self.concurrency = concurrency
         self.deadline = deadline
+        self.delegate_ready = delegate_ready
         self.active = {}
         self.polling = None
         self.stopping = False
@@ -242,12 +245,18 @@ class JobRunner:
                         await self.jobs.patch(row, {"status": "failed", "stage": "Interrupted", "lease_until": None,
                                                     "error": "A prior attempt stopped before it finished. Retry this job."})
                 if len(self.active) < self.concurrency:
+                    delegation_ready = None
                     for row in await self.jobs.scan(kind=self.kind):
                         if len(self.active) >= self.concurrency:
                             break
                         identity = (row["workspace_hash"], row["id"])
                         if identity in self.active:
                             continue
+                        if self.delegate_ready and row["kind"] in DELEGATED_KINDS:
+                            if delegation_ready is None:
+                                delegation_ready = await self.delegate_ready()
+                            if not delegation_ready:
+                                continue
                         claimed = await self.jobs.patch(row, {"status": "running", "stage": "Preparing inputs", "progress": 5,
                                                              "attempt": row["attempt"] + 1, "lease_until": lease_deadline()})
                         if claimed:

@@ -36,18 +36,18 @@ const app = express();
 app.disable("x-powered-by");
 if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
 const privateCompatibility = process.env.SCRAPETX_LEGACY_PRIVATE === "1";
-let authenticatePrivate;
 if (privateCompatibility) {
   const secret = process.env.SCRAPETX_INTERNAL_TOKEN || "";
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret)) throw Error("Configure the private compatibility credential.");
   const expected = Buffer.from(secret);
-  authenticatePrivate = (req, res, next) => {
+  const authenticatePrivate = (req, res, next) => {
     const supplied = Buffer.from(req.get("X-Scrapetx-Internal") || "");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
       return res.status(401).json({ error: "Private compatibility authentication required." });
     next();
   };
-  app.use("/api", authenticatePrivate);
+  app.use(["/api", "/_private"], authenticatePrivate);
+  app.use("/_private", express.json({ limit: "16kb", inflate: false }));
 }
 app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
@@ -127,7 +127,7 @@ app.use("/api/source-pdf", createPublicPdfRouter());
 app.use("/api/biomedical", biomedicalRouter);
 const dockingRouter = createDockingRouter({ pythonQueue: privateCompatibility && process.env.SCRAPETX_PYTHON_DOCKING === "1" });
 app.use("/api/docking", dockingRouter);
-if (authenticatePrivate) app.post("/_private/docking/execute", authenticatePrivate, dockingRouter.runClaim);
+if (privateCompatibility) app.post("/_private/docking/execute", dockingRouter.runClaim);
 const scientificRouter = createScientificRouter({
   directory: process.env.SCIENTIFIC_DATA_DIR || undefined,
   openArticleXml: discoveryRouter.openArticleXml,
@@ -135,7 +135,10 @@ const scientificRouter = createScientificRouter({
   lookupDrugs: biomedicalRouter.lookupDrugs,
 });
 app.use("/api/scientific", scientificRouter);
-if (authenticatePrivate) app.post("/_private/scientific/execute", authenticatePrivate, scientificRouter.runClaim);
+if (privateCompatibility) {
+  app.get("/_private/scientific/ready", scientificRouter.readyForClaims);
+  app.post("/_private/scientific/execute", scientificRouter.runClaim);
+}
 // Stop native calculations if this server exits or the development watcher restarts it.
 process.once("exit", () => { dockingRouter.close(); });
 let dockingShutdown = false;
@@ -368,6 +371,7 @@ app.delete("/api/records/:collection/:id", async (req, res, next) => {
 });
 // API typos must never fall through to the HTML application shell.
 app.use("/api", (req, res) => res.status(404).json({ error: "API endpoint not found." }));
+app.use("/_private", (req, res) => res.status(404).json({ error: "API endpoint not found." }));
 if (process.env.NODE_ENV === "production") {
   app.use(express.static(path.join(root, "dist")));
   app.use("/assets", (req, res) => res.status(404).type("text/plain").send("Asset not found."));

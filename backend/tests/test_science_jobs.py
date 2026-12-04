@@ -73,6 +73,52 @@ class NativeJobs(unittest.IsolatedAsyncioTestCase):
         finally:
             await runner.close()
 
+    async def test_unavailable_adapter_leaves_delegated_work_queued_without_spending_attempt(self):
+        ready = asyncio.Event()
+        executed = []
+
+        async def delegate_ready():
+            return ready.is_set()
+
+        async def execute(row, _progress, _usage):
+            executed.append(row["kind"])
+            return {"title": row["title"]}
+
+        runner = JobRunner(self.settings, self.store, execute, native=True, delegate_ready=delegate_ready)
+        document = new_job(OWNER, "proj", "document", "Dataset", {}, [])
+        molecule = new_job(OWNER, "proj", "molecule", "Fixture structure", {}, [])
+        await runner.submit(document)
+        await runner.submit(molecule)
+
+        async def wait_for_completion(job):
+            async with asyncio.timeout(3):
+                while True:
+                    row = await self.store.get(OWNER, job["id"])
+                    if row["status"] == "completed":
+                        return row
+                    await asyncio.sleep(.025)
+
+        runner.start()
+        try:
+            await wait_for_completion(molecule)
+            queued = await self.store.get(OWNER, document["id"])
+            self.assertEqual((queued["status"], queued["attempt"]), ("queued", 0))
+            ready.set()
+            runner.changed.set()
+            self.assertEqual((await wait_for_completion(document))["attempt"], 1)
+            self.assertEqual(executed, ["molecule", "document"])
+        finally:
+            await runner.close()
+
+    async def test_persistent_revision_allows_one_claim_from_separate_connections(self):
+        duplicate = ScientificJobs(self.settings, None)
+        row = await self.store.create(new_job(OWNER, "proj", "molecule", "Fixture structure", {}, []))
+        await duplicate.get(OWNER, row["id"])
+        updated = {"status": "running", "attempt": 1, "lease_until": "2032-01-01T00:00:00.000Z"}
+        claimed = await asyncio.gather(self.store.patch(row, updated), duplicate.patch(row, updated))
+        self.assertEqual(sum(result is not None for result in claimed), 1)
+        self.assertEqual((await duplicate.get(OWNER, row["id"]))["attempt"], 1)
+
     async def test_report_retains_document_links_and_checks_scope(self):
         doc = new_job(OWNER, "proj", "document", "fixture", {}, [])
         doc = await self.store.create(doc)

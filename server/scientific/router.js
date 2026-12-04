@@ -148,6 +148,8 @@ export function createScientificRouter({
   const analyze = createIntelligenceEngine({ store, discover: findPapers, embedder, caches, rank: createPythonRanker(env) || undefined });
   const delegate = env.SCRAPETX_PYTHON_SCIENCE === "1" && env.SCRAPETX_LEGACY_PRIVATE === "1" ? pythonBridge(env) : null;
   const pythonMolecules = env.SCRAPETX_PYTHON_MOLECULES === "1";
+  const delegatedRuns = new Set();
+  let closing = false;
   async function execute(row, context) {
     if (row.kind === "report") return assemble(row, store, ai, context);
     if (row.kind === "analysis") return analyze(row, context);
@@ -183,15 +185,24 @@ export function createScientificRouter({
     if (!response.ok) throw scienceFailure(result.error, response.status);
     return result;
   }
+  router.readyForClaims = (_req, res) => res.status(delegate && !closing ? 204 : 404).end();
   router.runClaim = async (req, res) => {
-    if (!delegate) return res.status(404).json({ error: "API endpoint not found." });
+    if (!delegate || closing) return res.status(404).json({ error: "API endpoint not found." });
     const claim = req.body;
     if (!JOB_ID.test(claim?.workspace_hash || "") || !JOB_ID.test(claim?.id || "")) return res.sendStatus(400);
-    const row = await store.get(claim.workspace_hash, claim.id);
-    if (row?.status !== "running" || row?.attempt !== claim.attempt || row?.revision !== claim.revision
-        || !["document", "analysis", "figure"].includes(row.kind)) return res.sendStatus(409);
     const controller = new AbortController();
     res.once("close", () => { if (!res.writableFinished) controller.abort(); });
+    const current = await store.get(claim.workspace_hash, claim.id);
+    if (current?.status !== "running" || current.stage !== "Preparing inputs"
+        || current.attempt !== claim.attempt || current.revision !== claim.revision
+        || !(Date.parse(current.lease_until) > (now?.() ?? Date.now()))
+        || !["document", "analysis", "figure"].includes(current.kind)) return res.sendStatus(409);
+    // Consume this dispatch revision before any scientific or provider work begins.
+    const row = await store.patch(current, { stage: "Starting processor" });
+    if (controller.signal.aborted) return;
+    if (!row || closing) return res.sendStatus(409);
+    delegatedRuns.add(controller);
+    controller.signal.addEventListener("abort", () => res.destroy(), { once: true });
     res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
     res.flushHeaders();
     const write = packet => new Promise((resolve, reject) => {
@@ -212,9 +223,13 @@ export function createScientificRouter({
     } catch (error) {
       if (!controller.signal.aborted) res.end(JSON.stringify({ type: "error", message: error.status
         ? String(error.message).slice(0, 300) : "Scientific processing could not finish. Retry the job." }) + "\n");
+    } finally {
+      delegatedRuns.delete(controller);
     }
   };
   router.close = async () => {
+    closing = true;
+    for (const run of delegatedRuns) run.abort();
     try { await jobs.close(); } finally { caches.close(); }
   };
   router.use((req, res, next) => {

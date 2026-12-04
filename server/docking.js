@@ -2,7 +2,7 @@ import express from "express";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, chmodSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { workspaceToken } from "./storage.js";
@@ -288,7 +288,7 @@ export function createDockingRouter({
     db = new DatabaseSync(filename);
     chmodSync(filename, 0o600);
     db.exec(
-      "CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,scope TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL,manifest TEXT NOT NULL); CREATE INDEX IF NOT EXISTS docking_scope ON jobs(scope,created_at)",
+      "PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,scope TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL,manifest TEXT NOT NULL); CREATE INDEX IF NOT EXISTS docking_scope ON jobs(scope,created_at)",
     );
     const stale = pythonQueue ? [] : db
       .prepare("SELECT manifest FROM jobs WHERE status IN ('queued','running')")
@@ -718,12 +718,26 @@ export function createDockingRouter({
     if (nativeDriver || closed || job?.status !== "running") return res.sendStatus(409);
     const controller = new AbortController();
     res.once("close", () => { if (!res.writableFinished) controller.abort(); });
-    const promise = run({ directory: directory(id), receptorPath: path.join(directory(id), "receptor.pdbqt"),
-      ligandPath: path.join(directory(id), "ligand.pdbqt"), ...job.parameters, signal: controller.signal });
+    const promise = (async () => {
+      const runDirectory = directory(id);
+      try {
+        // A staged run can be dispatched only once, including across a driver restart.
+        await unlink(path.join(runDirectory, ".ready"));
+      } catch (error) {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      }
+      controller.signal.throwIfAborted();
+      return run({ directory: runDirectory, receptorPath: path.join(runDirectory, "receptor.pdbqt"),
+        ligandPath: path.join(runDirectory, "ligand.pdbqt"), ...job.parameters, signal: controller.signal });
+    })();
     nativeDriver = { controller, promise };
     try {
       const result = await promise;
-      if (!controller.signal.aborted) res.json({ energies: result.energies });
+      if (!controller.signal.aborted) {
+        if (!result) return res.sendStatus(409);
+        res.json({ energies: result.energies });
+      }
     } catch (error) {
       if (!controller.signal.aborted) res.status(502).json({ code: error.code === "ENGINE_TIMEOUT" ? "ENGINE_TIMEOUT" : "ENGINE_FAILED" });
     } finally {

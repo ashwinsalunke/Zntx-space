@@ -63,7 +63,7 @@ try {
     env.SCIENTIFIC_SERVICE_URL = "http://127.0.0.1:" + sciencePort;
     env.SCIENTIFIC_SERVICE_TOKEN ||= internalCredential();
     track(spawn(interpreter, ["-m", "uvicorn", "scrapetx_science.app:app", "--host", "127.0.0.1",
-      "--port", String(sciencePort), "--limit-concurrency", "8", "--no-access-log"], { cwd: science, env, stdio: "inherit" }), "Scientific service");
+      "--port", String(sciencePort), "--workers", "1", "--limit-concurrency", "8", "--no-access-log"], { cwd: science, env, stdio: "inherit" }), "Scientific service");
   }
 
   env.SCRAPETX_PYTHON_MOLECULES ||= env.SCIENTIFIC_SERVICE_URL && /^[A-Za-z0-9_-]{32,128}$/.test(env.SCIENTIFIC_SERVICE_TOKEN || "") ? "1" : "0";

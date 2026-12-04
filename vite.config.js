@@ -10,6 +10,7 @@ export default defineConfig({
   resolve: { alias: [{ find: /^ketcher-core$/, replacement: require.resolve("ketcher-core") }] },
   // Preserve the standalone worker URL while pre-bundling its CommonJS dependency.
   optimizeDeps: {
+    entries: ["index.html"],
     exclude: ["ketcher-standalone/dist/binaryWasm"],
     include: ["ketcher-react", "ketcher-core", "ketcher-standalone/dist/binaryWasm > @babel/runtime/regenerator"],
     esbuildOptions: {

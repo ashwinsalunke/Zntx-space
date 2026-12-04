@@ -24,6 +24,25 @@ SERP_KEY = "synthetic-serpapi-key-for-tests"
 
 
 class ConnectorCompatibility(unittest.IsolatedAsyncioTestCase):
+    async def test_first_use_of_a_shared_vault_publishes_one_complete_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            vault = ConnectorVault(Path(directory))
+            script = """
+import { createConnectorVault } from './server/connector-vault.js';
+const [directory, owner] = process.argv.slice(1);
+const vault = createConnectorVault({ directory });
+try { vault.set(owner, 'zotero', { apiKey: 'fixture-from-node' }); }
+finally { vault.close(); }
+"""
+            await asyncio.gather(
+                asyncio.to_thread(subprocess.run, ["node", "--input-type=module", "-e", script, directory, OWNER],
+                                  cwd=ROOT, check=True, capture_output=True),
+                vault.apply(OWNER, "serpapi", "put", {"apiKey": SERP_KEY}),
+            )
+            self.assertEqual((await vault.apply(OWNER, "zotero", "get"))["apiKey"], "fixture-from-node")
+            self.assertEqual((await vault.apply(OWNER, "serpapi", "get"))["apiKey"], SERP_KEY)
+            self.assertEqual((Path(directory) / "connector-vault.key").stat().st_size, 32)
+
     async def test_reads_existing_node_vault_and_rollback_reads_python_write(self):
         with tempfile.TemporaryDirectory() as folder:
             fixture = Path(folder)
@@ -61,6 +80,18 @@ class ExternalSearchCompatibility(unittest.TestCase):
                 return httpx.Response(200, json={"account_id": "fixture"}) if key == SERP_KEY else httpx.Response(401)
             calls.append(request.url.params)
             self.assertEqual(request.url.params["api_key"], SERP_KEY)
+            engine = request.url.params["engine"]
+            if engine == "google":
+                return httpx.Response(200, json={"organic_results": [
+                    {"title": "Optical measurement guide", "link": "https://example.com/measurement", "date": "May 2024"}
+                ]})
+            if engine == "google_patents":
+                return httpx.Response(200, json={"organic_results": [
+                    {"title": "Optical calibration apparatus", "patent_link": "https://patents.google.com/patent/US123456",
+                     "publication_number": "US123456", "publication_date": "2024-05-10", "inventor": "A. Inventor"},
+                    {"title": "Article", "is_scholar": True, "patent_link": "https://example.com/article"}
+                ]})
+            self.assertEqual(engine, "google_scholar")
             return httpx.Response(200, json={"search_metadata": {"status": "Success"}, "organic_results": [
                 {"title": f"Calibration {SERP_KEY}", "link": "https://doi.org/10.1234%2Ffixture", "snippet": "A quoted search snippet.",
                  "publication_info": {"summary": "Author, 2024", "authors": [{"name": "A. Author"}]},
@@ -90,6 +121,13 @@ class ExternalSearchCompatibility(unittest.TestCase):
                 self.assertTrue(client.get(search, headers=AUTH).json()["cached"])
                 self.assertEqual(len(calls), 1)
                 self.assertEqual((calls[0]["as_ylo"], calls[0]["as_yhi"]), ("2020", "2025"))
+                google = client.get("/api/google-search/search?source=google&q=optical+calibration", headers=AUTH).json()
+                self.assertEqual((google["sourceId"], google["results"][0]["type"]), ("google", "webpage"))
+                unsupported = client.get("/api/google-search/search?source=google&q=optical+calibration&yearFrom=2020", headers=AUTH)
+                self.assertEqual(unsupported.json()["code"], "UNSUPPORTED_FILTER")
+                patents = client.get("/api/google-search/search?source=patents&q=optical+calibration&yearFrom=2020", headers=AUTH).json()
+                self.assertEqual([item["publicationNumber"] for item in patents["results"]], ["US123456"])
+                self.assertEqual((calls[2]["engine"], calls[2]["after"]), ("google_patents", "publication:20200101"))
                 self.assertEqual(client.get(search, headers={"X-Workspace-Token": OTHER}).json()["code"], "CONNECTION_REQUIRED")
                 self.assertTrue(client.delete(link, headers=AUTH).json()["disconnected"])
                 self.assertEqual(client.get(search, headers=AUTH).json()["code"], "CONNECTION_REQUIRED")

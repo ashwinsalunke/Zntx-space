@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import express from "express";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { createDockingRouter } from "../server/docking.js";
 
 const OWNER = "a".repeat(64);
@@ -91,6 +93,7 @@ async function harness(t, options = {}) {
   });
   const app = express();
   app.use(express.json({ limit: "2mb" }));
+  app.post("/_private/docking/execute", router.runClaim);
   app.use("/api/docking", router);
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
@@ -102,6 +105,9 @@ async function harness(t, options = {}) {
   return {
     root,
     router,
+    executeClaim: (owner, id) => fetch(`http://127.0.0.1:${server.address().port}/_private/docking/execute`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner, id }),
+    }),
     call: (
       route,
       { token = OWNER, body, method = body ? "POST" : "GET" } = {},
@@ -116,6 +122,27 @@ async function harness(t, options = {}) {
       }),
   };
 }
+
+test("the private docking driver consumes a staged run once", async t => {
+  let invocations = 0;
+  const h = await harness(t, { pythonQueue: true, run: values => { invocations++; return completeRun(values); } });
+  const job = await submit(h);
+  const owner = createHash("sha256").update(OWNER).digest("hex");
+  const db = new DatabaseSync(path.join(h.root, "jobs.sqlite"));
+  try {
+    db.prepare("UPDATE jobs SET status='running',manifest=? WHERE id=? AND scope=?")
+      .run(JSON.stringify({ ...job, status: "running" }), job.id, owner);
+  } finally {
+    db.close();
+  }
+  const accepted = await h.executeClaim(owner, job.id);
+  assert.equal(accepted.status, 200);
+  assert.equal((await accepted.json()).energies[0].affinity, -7.1);
+  const repeated = await h.executeClaim(owner, job.id);
+  assert.equal(repeated.status, 409);
+  await repeated.text();
+  assert.equal(invocations, 1);
+});
 
 async function waitFor(h, id, status, token = OWNER) {
   const deadline = Date.now() + 4000;

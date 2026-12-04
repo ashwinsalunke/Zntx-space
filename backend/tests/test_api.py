@@ -62,6 +62,24 @@ class WorkspaceAPI(unittest.TestCase):
         self.assertEqual(self.client.delete("/api/history/one", headers=AUTH).status_code, 200)
         self.assertEqual(self.client.get("/api/history", headers=AUTH).json(), [])
         self.assertEqual(len(self.client.get("/api/history", headers=FOREIGN).json()), 2)
+        self.assertEqual(self.client.delete("/api/history", headers=FOREIGN).status_code, 200)
+        self.assertEqual(self.client.get("/api/history", headers=FOREIGN).json(), [])
+
+    def test_library_records_and_explicit_project_attachment_share_existing_storage(self):
+        self.assertEqual(self.client.put("/api/records/projects/p", headers=AUTH,
+            json={"type": "research-project", "title": "Fixture project"}).status_code, 200)
+        saved = self.client.post("/api/library", headers=AUTH, json={"id": "sample", "title": "Calibrated optics"})
+        self.assertEqual(saved.status_code, 201)
+        attached = self.client.post("/api/project-items/papers/sample", headers=AUTH, json={"projectId": "p"})
+        self.assertEqual(attached.status_code, 200)
+        self.assertTrue(attached.json()["ok"])
+        library = self.client.get("/api/library", headers=AUTH).json()
+        self.assertEqual(library[0]["savedAt"], saved.json()["updatedAt"])
+        self.assertEqual(self.client.get("/api/records/papers", headers=AUTH).json()[0]["projectIds"], ["p"])
+        self.assertEqual(self.client.get("/api/library", headers=FOREIGN).json(), [])
+        self.assertEqual(self.client.delete("/api/library/sample", headers=AUTH).status_code, 200)
+        self.assertEqual(self.client.get("/api/records/papers/sample", headers=AUTH).status_code, 404)
+        self.assertEqual(self.client.delete("/api/records/projects/p", headers=AUTH).status_code, 200)
 
     def test_origins_redacted_config_and_unknown_api(self):
         self.assertEqual(self.client.get("/api/health", headers={"Origin": "https://foreign.example"}).status_code, 403)

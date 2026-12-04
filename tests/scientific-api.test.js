@@ -9,6 +9,7 @@ import { createScientificRouter } from "../server/scientific/router.js";
 import { createScientificEmbedder, createScientificExtractor } from "../server/ai.js";
 import { createScientificStore } from "../server/scientific/store.js";
 import { sha256 } from "../server/scientific/jobs.js";
+import { createScientificFiles, scientificBundle } from "../server/scientific/files.js";
 import { prepareScientificAi, validateScientificAi } from "../server/scientific/report.js";
 import { measurementGroups, scientificMeasurementCsv, SCIENCE_UPLOAD_TYPE } from "../shared/scientific-data.js";
 
@@ -50,6 +51,7 @@ async function withScientific(options, run) {
   });
   const app = express();
   app.use(express.json({ limit: "2mb" }));
+  app.post("/_private/scientific/execute", router.runClaim);
   app.use("/api/scientific", router);
   const server = await new Promise(resolve => {
     const active = app.listen(0, "127.0.0.1", () => resolve(active));
@@ -74,7 +76,10 @@ async function withScientific(options, run) {
     }
     assert.fail("Scientific job did not reach " + desired);
   }
-  try { return await run({ request, post, get, wait }); }
+  const executeClaim = async claim => fetch("http://127.0.0.1:" + server.address().port + "/_private/scientific/execute", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(claim),
+  });
+  try { return await run({ request, post, get, wait, executeClaim }); }
   finally {
     await new Promise(resolve => server.close(resolve));
     await router.close();
@@ -244,6 +249,41 @@ test("SQLite reopen recovers expired runs and revision checks reject stale chang
     });
   } finally {
     reopened.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the compatibility worker consumes a valid scientific dispatch only once", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scrapetx-science-claim-"));
+  const store = createScientificStore({ directory, env: {} });
+  const bundle = scientificBundle(upload.files);
+  const row = store.create({
+    workspace_hash: sha256(owner), project_id: "research-a", id: "d".repeat(64),
+    kind: "document", title: "Synthetic dataset", input: { files: bundle.manifest, pmcid: "" }, input_bytes: bundle.size,
+  });
+  await createScientificFiles(directory).save(row, bundle.files);
+  const running = store.patch(row, { status: "running", stage: "Preparing inputs",
+    attempt: 1, lease_until: new Date(Date.now() + 60_000).toISOString() });
+  const claim = { workspace_hash: running.workspace_hash, id: running.id, attempt: running.attempt, revision: running.revision };
+  let extractions = 0;
+  try {
+    await withScientific({
+      directory, store, env: { SCRAPETX_PYTHON_SCIENCE: "1", SCRAPETX_LEGACY_PRIVATE: "1",
+        SCRAPETX_PYTHON_URL: "http://127.0.0.1:1", SCRAPETX_INTERNAL_TOKEN: "k".repeat(48) },
+      processor: { configured: true, async extract(files) { extractions++; return extracted(files); } },
+    }, async ({ executeClaim }) => {
+      const responses = await Promise.all([executeClaim(claim), executeClaim(claim)]);
+      const outputs = await Promise.all(responses.map(response => response.text()));
+      assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+      assert.equal(extractions, 1);
+      assert.ok(outputs.some(output => output.includes('"type":"result"')));
+      assert.equal(store.get(running.workspace_hash, running.id).revision, running.revision + 1);
+      const redispatched = await executeClaim({ ...claim, revision: running.revision + 1 });
+      assert.equal(redispatched.status, 409);
+      await redispatched.text();
+    });
+  } finally {
+    store.close();
     await rm(directory, { recursive: true, force: true });
   }
 });

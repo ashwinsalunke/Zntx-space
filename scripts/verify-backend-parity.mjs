@@ -143,6 +143,10 @@ try {
     assert.equal((await request(origin, note, "GET", undefined, { Origin: "https://unrelated.example" })).status, 403);
   }
   assert.equal((await fetch(legacy + "/api/health")).status, 401);
+  assert.equal((await fetch(legacy + "/_private/scientific/ready")).status, 401);
+  assert.equal((await request(fastApi, "/_private/scientific/ready")).status, 404);
+  assert.equal((await request(legacy, "/_private/docking/execute", "POST", { padding: " ".repeat(16 * 1024) },
+    { "X-Scrapetx-Internal": token })).status, 413);
   assert.equal((await request(fastApi, "/internal/v1/rank", "POST", {}, { "X-Scrapetx-Internal": "forged" })).status, 401);
   console.log("PASS: existing records and IDs, bidirectional updates, project links, and access boundaries.");
 
