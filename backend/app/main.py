@@ -1,6 +1,4 @@
 from contextlib import asynccontextmanager
-import logging
-import sqlite3
 
 from fastapi import FastAPI, Request
 import httpx
@@ -9,7 +7,8 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from .compatibility import CompatibilityAPI, RejectCookies
 from .ai import AIProvider, provider_api
 from .config import Settings
-from .core import APIError, PublicBoundary
+from .core import APIError, PublicBoundary, configure_logging
+from .evidence import evidence_api
 from .europe_pmc import EuropePMC, europe_api
 from .intelligence import planning_api
 from .jobs import MoleculeWorker
@@ -39,6 +38,7 @@ def static_response(settings, request):
 def create_app(settings=None, *, compatibility_transport=None, service_transport=None):
     settings = settings or Settings.load()
     settings.validate()
+    configure_logging()
     supabase, publishable = settings.supabase
     cloud = bool(supabase and publishable)
     storage_name = "Supabase" if cloud else "Local SQLite"
@@ -75,13 +75,6 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
     async def api_error(_request, exc):
         return exc.response()
 
-    @app.exception_handler(Exception)
-    async def internal_error(_request, exc):
-        logging.getLogger("scrapetx.api").error("request_failed %s", type(exc).__name__)
-        if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
-            return APIError(503, "Workspace storage is busy. Please retry.").response()
-        return APIError(500, "Unable to complete this request. Please retry.").response()
-
     @app.get("/healthz")
     async def healthz():
         return {"ok": True}
@@ -89,6 +82,10 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
     @app.post("/internal/v1/ai")
     async def provider(request: Request):
         return await provider_api(request, settings.token)
+
+    @app.post("/internal/v1/evidence")
+    async def evidence(request: Request):
+        return await evidence_api(request, settings.token)
 
     @app.post("/internal/v1/rank")
     async def rank(request: Request):

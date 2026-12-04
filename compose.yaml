@@ -1,0 +1,65 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: "${SCRAPETX_RUNTIME_ENV:-.env.example}"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "5180"
+      SCRAPETX_INTERNAL_TOKEN: "${SCRAPETX_INTERNAL_TOKEN:?Set a private backend token}"
+      SCRAPETX_LEGACY_URL: http://legacy:5181
+      SCRAPETX_PYTHON_MOLECULES: "1"
+      SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private science token}"
+      SCIENTIFIC_SERVICE_URL: http://scientific-service:8787
+    ports:
+      - "${SCRAPETX_BIND:-127.0.0.1}:${SCRAPETX_PORT:-5180}:5180"
+    volumes:
+      - "${SCRAPETX_DATA_MOUNT:-workspace}:/app/.data"
+    init: true
+    restart: unless-stopped
+
+  legacy:
+    build: .
+    env_file: "${SCRAPETX_RUNTIME_ENV:-.env.example}"
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "5181"
+      SCRAPETX_INTERNAL_TOKEN: "${SCRAPETX_INTERNAL_TOKEN:?Set a private backend token}"
+      SCRAPETX_LEGACY_PRIVATE: "1"
+      SCRAPETX_PYTHON_URL: http://backend:5180
+      SCRAPETX_PYTHON_MOLECULES: "1"
+      SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private science token}"
+      SCIENTIFIC_SERVICE_URL: http://scientific-service:8787
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5181/api/health',{headers:{'X-Scrapetx-Internal':process.env.SCRAPETX_INTERNAL_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+    depends_on:
+      backend:
+        condition: service_healthy
+      scientific-service:
+        condition: service_healthy
+    volumes:
+      - "${SCRAPETX_DATA_MOUNT:-workspace}:/app/.data"
+    init: true
+    restart: unless-stopped
+
+  scientific-service:
+    build: ./scientific-service
+    environment:
+      SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private science token}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; from urllib.request import Request, urlopen; urlopen(Request('http://127.0.0.1:8787/v1/health',headers={'Authorization':'Bearer '+os.environ['SCIENTIFIC_SERVICE_TOKEN']}), timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+    init: true
+    restart: unless-stopped
+
+volumes:
+  workspace:
+    name: "${SCRAPETX_DATA_VOLUME:-scrapetx_workspace}"

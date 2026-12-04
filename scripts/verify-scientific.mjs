@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { measurementGroups, SCIENCE_UPLOAD_TYPE, scientificMeasurementCsv } from "../shared/scientific-data.js";
 import { createScientificStore } from "../server/scientific/store.js";
 import { createIntelligenceVectors } from "../server/scientific/intelligence/vectors.js";
-import { internalCredential, stagePythonApi, startPythonApi, usePythonApi } from "./python-backend-runtime.mjs";
+import { internalCredential, pythonExecutable, stagePythonApi, startPythonApi, usePythonApi } from "./python-backend-runtime.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const staging = await mkdtemp(join(tmpdir(), "scrapetx-scientific-"));
@@ -90,15 +90,19 @@ try {
       ...cloud,
     });
   }
-  if (usePythonApi) {
-    await stagePythonApi(root, staging);
-    gatewayProcess = startPythonApi({ root, cwd: staging, port: gatewayPort, output: ["ignore", "ignore", "pipe"], env: {
+  function startGateway() {
+    const child = startPythonApi({ root, cwd: staging, port: gatewayPort, output: ["ignore", "ignore", "pipe"], env: {
       PATH: process.env.PATH, NODE_ENV: "production", SCRAPETX_LEGACY_URL: "http://127.0.0.1:" + apiPort,
       SCRAPETX_INTERNAL_TOKEN: credential, SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
       SCRAPETX_PYTHON_MOLECULES: "1", ...cloud,
     } });
-    gatewayProcess.stderr.on("data", chunk => { errors = (errors + chunk).slice(-2000); });
-    gatewayProcess.on("error", failure => { errors = failure.code || failure.name; });
+    child.stderr.on("data", chunk => { errors = (errors + chunk).slice(-2000); });
+    child.on("error", failure => { errors = failure.code || failure.name; });
+    return child;
+  }
+  if (usePythonApi) {
+    await stagePythonApi(root, staging);
+    gatewayProcess = startGateway();
   }
   const origin = "http://127.0.0.1:" + gatewayPort;
   const call = async (method, path, body, extra = {}) => {
@@ -206,8 +210,7 @@ try {
   assert.equal(estimates.result.digitizations[0].series[0].points[0].y, 10);
   assert.equal(estimates.result.digitizations[0].kind, "digitized-estimate");
   assert.equal((await call("GET", "/api/scientific/jobs/" + figureReport.id)).result.measurements.length, 0);
-  await stop(apiProcess);
-  let interruptedJob, leasedJob, cloudStore;
+  await Promise.all([stop(gatewayProcess), stop(apiProcess)]);
   if (cloud) {
     const browserRequest = await fetch(cloud.SUPABASE_URL + "/rest/v1/zntx_scientific_jobs?select=id", {
       headers: { apikey: cloud.SUPABASE_PUBLISHABLE_KEY, "X-Workspace-Token": workspace },
@@ -230,39 +233,47 @@ try {
     assert.ok([401, 403, 404].includes(publicRank.status), "Browser credentials must lack pgvector RPC privileges.");
     await publicRank.body?.cancel();
     vectors.close();
-    cloudStore = createScientificStore({ env: cloud });
+    if (usePythonApi) execFileSync(pythonExecutable(root), ["-m", "unittest", "backend.tests.test_cloud", "-v"], {
+      cwd: root, env: { PATH: process.env.PATH, ...cloud, BACKEND_TEST_STAGING: "1" }, stdio: "inherit",
+    });
+  }
+  const jobStore = createScientificStore({ directory: join(staging, ".data", "scientific"), env: cloud || {} });
+  let interruptedJob, leasedJob;
+  try {
     const fixture = {
       workspace_hash: createHash("sha256").update(workspace).digest("hex"), id: randomBytes(32).toString("hex"),
       project_id: projectId, kind: "molecule", title: "Interrupted fixture", input_bytes: 0,
       input: { smiles: "CCO", label: "Recovered calculation" },
     };
-    const row = await cloudStore.create(fixture);
-    const lease = await cloudStore.patch(row, { status: "running", stage: "Fixture interrupted", lease_until: "2020-01-01T00:00:00.000Z", attempt: 1 });
-    assert.equal(await cloudStore.patch(row, { status: "cancelled" }), null);
+    const row = await jobStore.create(fixture);
+    const lease = await jobStore.patch(row, { status: "running", stage: "Fixture interrupted", lease_until: "2020-01-01T00:00:00.000Z", attempt: 1 });
+    assert.equal(await jobStore.patch(row, { status: "cancelled" }), null);
     assert.equal(lease.status, "running");
     interruptedJob = row.id;
-    const future = await cloudStore.create({ ...fixture, id: randomBytes(32).toString("hex") });
-    leasedJob = await cloudStore.patch(future, {
+    const future = await jobStore.create({ ...fixture, id: randomBytes(32).toString("hex") });
+    leasedJob = await jobStore.patch(future, {
       status: "running", stage: "Fixture active", lease_until: new Date(Date.now() + 120_000).toISOString(), attempt: 1,
     });
-  }
-  apiProcess = startApi();
-  await ready();
-  assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
-  assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
-  assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
-  assert.ok((await call("GET", path)).jobs.some(job => job.attachments[0]?.label === "Caffeine"));
-  if (interruptedJob) {
-    await eventually(async () => (await call("GET", "/api/scientific/jobs/" + interruptedJob)).stage === "Interrupted", "The expired PostgreSQL lease did not recover.");
+    if (usePythonApi) gatewayProcess = startGateway();
+    apiProcess = startApi();
+    await ready();
+    await eventually(async () => (await call("GET", "/api/scientific/jobs/" + interruptedJob)).stage === "Interrupted", "The expired lease did not recover after restart.");
     await call("POST", "/api/scientific/jobs/" + interruptedJob + "/retry", {});
     assert.equal((await completed(interruptedJob)).attempt, 2);
     const cancelPath = "/api/scientific/jobs/" + leasedJob.id + "/cancel";
     const outsider = await fetch(origin + cancelPath, { method: "POST", headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } });
     assert.equal(outsider.status, 404);
     assert.equal((await call("POST", cancelPath, {})).status, "cancelled");
-    assert.equal(await cloudStore.patch(leasedJob, { stage: "Late worker update" }), null);
+    assert.equal(await jobStore.patch(leasedJob, { stage: "Late worker update" }), null);
     assert.equal((await call("GET", "/api/scientific/jobs/" + leasedJob.id)).status, "cancelled");
+  } finally {
+    jobStore.close();
   }
+  await ready();
+  assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
+  assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
+  assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
+  assert.ok((await call("GET", path)).jobs.some(job => job.attachments[0]?.label === "Caffeine"));
   const svg = await fetch(origin + "/api/scientific/jobs/" + molecule.id + "/files/structure", { headers: { "X-Workspace-Token": workspace } });
   assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
   assert.match(await svg.text(), /<svg/);
@@ -270,7 +281,8 @@ try {
   console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + ", " + (usePythonApi ? "Python ingress" : "Express ingress") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
   console.log("PASS: report-linked analysis, source-backed measurements, screening decision persistence and reopening.");
   console.log("PASS: source-linked figure jobs, RDKit structure review, report attachment, and separate graph estimates.");
-  if (cloud) console.log("PASS: browser-role denial, workspace-scoped cancellation, stale-write rejection and PostgreSQL lease recovery with a retry.");
+  console.log("PASS: workspace-scoped cancellation, stale-write rejection, and restart recovery with a retry.");
+  if (cloud) console.log("PASS: browser-role denial for scientific job records and vector RPC.");
   if (cloud) console.log("PASS: pgvector write, cache read, cosine RPC and project scope through PostgREST.");
 } finally {
   await Promise.all([stop(gatewayProcess), stop(apiProcess), stop(scientificProcess)]);

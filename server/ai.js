@@ -77,6 +77,12 @@ function providerTransport(env) {
     throw Error("Unknown private AI operation.");
   }
   fetchProvider.capacity = options => call("capacity", options);
+  fetchProvider.verifyEvidence = async (text, evidence, signal) => {
+    const response = await bridge("evidence", { text, sources: evidence.map(({ id, abstract }) => ({ id, abstract })) }, signal);
+    const result = await response.json();
+    if (!response.ok || !Array.isArray(result?.assessments)) throw Error(result?.error);
+    return result.assessments;
+  };
   return fetchProvider;
 }
 
@@ -812,7 +818,12 @@ export function createAiRouter({
       const response=await fetchImpl(config.endpoint,{method:'POST',headers:request.headers,redirect:'error',signal,body:JSON.stringify(request.body)});
       const payload=await successfulProviderPayload(response);
       let assessments;
-      try { assessments=validateSupportOutput(providerContent(config,payload),input.evidence); }
+      try {
+        const output = providerContent(config, payload);
+        assessments = fetchImpl.verifyEvidence
+          ? await fetchImpl.verifyEvidence(output, input.evidence, signal)
+          : validateSupportOutput(output, input.evidence);
+      }
       catch(error) { throw new AiError(502,'EVIDENCE_MATCH_FAILED',error.message === 'The proposed passage was not found in the supplied source text.' ? error.message : 'The support assessment could not be validated. Inspect the source text or retry.'); }
       signal.throwIfAborted();
       res.json({...PUBLIC_IDENTITY,claim:input.prompt,assessments,checkedAt:new Date().toISOString(),method:'AI support assessment with exact excerpt matching',limit:'This compares the claim with the supplied passage only. It does not establish that the paper or claim is scientifically correct.'});

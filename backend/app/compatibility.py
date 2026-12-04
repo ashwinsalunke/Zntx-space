@@ -1,7 +1,9 @@
 from http.cookiejar import DefaultCookiePolicy
 from urllib.parse import quote
 
+import anyio
 import httpx
+from starlette.background import BackgroundTask
 from starlette.responses import StreamingResponse
 
 from .core import APIError, request_bytes, while_connected
@@ -61,8 +63,9 @@ class CompatibilityAPI:
                     async for chunk in upstream.aiter_raw():
                         yield chunk
             finally:
-                await upstream.aclose()
+                with anyio.CancelScope(shield=True):
+                    await upstream.aclose()
 
-        output = StreamingResponse(stream(), status_code=upstream.status_code)
+        output = StreamingResponse(stream(), status_code=upstream.status_code, background=BackgroundTask(upstream.aclose))
         output.raw_headers = response_headers(upstream.headers.raw)
         return output

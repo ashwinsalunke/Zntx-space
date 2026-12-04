@@ -3,6 +3,7 @@ import hashlib
 import json
 import logging
 import re
+import sqlite3
 import time
 import uuid
 from contextlib import suppress
@@ -22,6 +23,15 @@ SECURITY_HEADERS = {
     b"referrer-policy": b"strict-origin-when-cross-origin",
     b"permissions-policy": b"camera=(), geolocation=()",
 }
+
+
+def configure_logging():
+    if not LOGGER.handlers:
+        handler = logging.StreamHandler()
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        LOGGER.addHandler(handler)
+        LOGGER.propagate = False
+    LOGGER.setLevel(logging.INFO)
 
 
 class APIError(Exception):
@@ -151,9 +161,12 @@ class PublicBoundary:
         api = path.lower() == "/api" or path.lower().startswith("/api/")
         request_id = uuid.uuid4().hex
         started = time.monotonic()
+        response_started = False
 
         async def guarded_send(message):
+            nonlocal response_started
             if message["type"] == "http.response.start":
+                response_started = True
                 headers = list(message["headers"])
                 present = {name.lower() for name, _ in headers}
                 headers.extend((key, value) for key, value in SECURITY_HEADERS.items() if key not in present)
@@ -184,4 +197,14 @@ class PublicBoundary:
             if not self.admit((peer, "ai" if paid else "science" if science else "research"), paid or science, started):
                 await APIError(429, "Request limit reached. Please wait before trying again.").response()(scope, receive, guarded_send)
                 return
-        await self.app(scope, receive, guarded_send)
+        try:
+            await self.app(scope, receive, guarded_send)
+        except Exception as exc:
+            LOGGER.error(json.dumps({"event": "request_failed", "id": request_id, "type": type(exc).__name__}))
+            if response_started:
+                raise RuntimeError("Response stream interrupted.") from None
+            if isinstance(exc, sqlite3.OperationalError) and "locked" in str(exc).lower():
+                failure = APIError(503, "Workspace storage is busy. Please retry.")
+            else:
+                failure = APIError(500, "Unable to complete this request. Please retry.")
+            await failure.response()(scope, receive, guarded_send)

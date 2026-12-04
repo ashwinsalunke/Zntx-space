@@ -17,7 +17,7 @@ export async function stagePythonApi(root, staging) {
 }
 
 export function startPythonApi({ root, cwd, port, host = "127.0.0.1", env, output = ["ignore", "pipe", "pipe"] }) {
-  return spawn(pythonExecutable(root),
-    ["-m", "uvicorn", "backend.app.main:app", "--host", host, "--port", String(port), "--no-access-log"],
-    { cwd, env, stdio: output });
+  return spawn(pythonExecutable(root), ["-m", "backend.app"], {
+    cwd, env: { ...env, HOST: host, PORT: String(port) }, stdio: output,
+  });
 }

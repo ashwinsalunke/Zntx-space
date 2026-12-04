@@ -8,7 +8,7 @@ export function pythonBridge(env = process.env) {
       || origin.username || origin.password || origin.search || origin.hash || origin.pathname !== "/"
       || !/^[A-Za-z0-9_-]{32,128}$/.test(token)) throw Error("Configure the private Python backend bridge.");
   return (operation, payload, signal) => {
-    if (!["ai", "rank", "europe-pmc"].includes(operation)) throw Error("Unknown internal operation.");
+    if (!["ai", "evidence", "rank", "europe-pmc"].includes(operation)) throw Error("Unknown internal operation.");
     return globalThis.fetch(new URL("/internal/v1/" + operation, origin), {
       method: "POST", redirect: "error", signal,
       headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },

@@ -22,7 +22,7 @@ export default defineConfig({
     port: 5173,
     strictPort: true,
     watch: { ignored: ["**/artifacts/**", "**/.data/**"] },
-    proxy: { "/api": "http://127.0.0.1:5180" },
+    proxy: { "/api": process.env.SCRAPETX_API_ORIGIN || "http://127.0.0.1:5180" },
   },
   preview: { port: 4173 },
 });
