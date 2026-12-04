@@ -11,4 +11,6 @@ supabase/.temp/
 artifacts/
 *.log
 .venv/
+.venv-recognition/
+scientific-service/.vision-models/
 __pycache__/

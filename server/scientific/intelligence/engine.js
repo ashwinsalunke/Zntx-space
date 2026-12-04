@@ -113,7 +113,7 @@ function researchSuggestions(plan, studies) {
   };
 }
 
-export function createIntelligenceEngine({ store, discover, embedder, caches }) {
+export function createIntelligenceEngine({ store, discover, embedder, caches, rank = hybridRank }) {
   return async (job, { signal, progress, recordUsage }) => {
     const { plan, semanticMode, consent, embeddingSignature, revisions } = job.input;
     const external = semanticMode === "public-metadata";
@@ -127,7 +127,7 @@ export function createIntelligenceEngine({ store, discover, embedder, caches }) 
     const search = await searchPlan(plan, discover, signal);
     const candidates = collectStudies(documents, search.records).slice(0, limit);
     await progress(47, "Ranking studies by relevance");
-    const { rankMap, usage } = await hybridRank(plan.queries[0].query, candidates, {
+    const { rankMap, usage } = await rank(plan.queries[0].query, candidates, {
       caches, embedder, external, scope: scopeOf(job), signal, recordUsage,
     });
     await progress(70, "Screening studies and checking measurements");

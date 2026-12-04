@@ -2,11 +2,11 @@
 
 ## Local setup
 
-Use Node 24. Run `npm ci`, copy `.env.example` to `.env.local`, fill in your own settings, and run `npm run dev`. The web interface opens at http://127.0.0.1:5173 and the API at http://127.0.0.1:5180. For a built server, use `npm run build && npm start` and open port 5180.
+Use Node 24 and Python 3.13. Install the Node dependencies and create `backend/.venv` with `backend/requirements.txt`. Copy `.env.example` to `.env.local` on a fresh checkout and run `npm run dev`. The UI opens on port 5173 and FastAPI listens on port 5180. For a built server, use `npm run build && npm start`. [Setup commands and configuration](python-backend.md)
 
 ## Supabase
 
-Create a project and apply the tracked SQL migration in `supabase/migrations/`. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the server. Never use a service-role key in the browser or commit credentials.
+Create a project and apply the tracked SQL migrations in `supabase/migrations/` in timestamp order. Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` on the server. Keep any scientific service secret in the server environment. [Storage modes and migrations](python-backend.md#database-and-storage)
 
 The supplied Zntx Space project was configured and verified during development. For your own fork, use your own project. With empty Supabase settings, the same API uses SQLite in `.data/`.
 
@@ -34,12 +34,7 @@ MCP and the legacy Zotero endpoint are owner-only. Do not put personal credentia
 
 ## Container deployment
 
-```sh
-docker build -t zntx-space .
-docker run --env-file .env.local -e HOST=0.0.0.0 -e PORT=5180 -p 5180:5180 zntx-space
-```
-
-Deploy the Dockerfile to a Node/container host. Configure `APP_ORIGIN` to the public HTTPS origin. Set `TRUST_PROXY=1` only behind a trusted proxy that sets the forwarding headers, and use the host's secret manager. Supabase keeps workspace data durable across container replacements. SQLite needs a persistent writable `/app/.data` volume.
+Run Docker Compose with the environment and persistent volume described in the Python backend guide. The public entry point serves React and `/api`. Express and the scientific processor communicate on the private Compose network. Configure `APP_ORIGIN` to the public HTTPS origin and select a trusted proxy address if it sets forwarding headers. [Compose setup](python-backend.md#docker)
 
 This repository includes the deployment artifact, but no public web hosting was provisioned. A running local server is reachable only from this Mac until you deploy it.
 

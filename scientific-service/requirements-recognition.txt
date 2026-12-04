@@ -1,0 +1,4 @@
+decimer==2.8.1
+tensorflow==2.20.0
+opencv-python==5.1.0.95
+pillow==13.0.0

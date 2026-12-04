@@ -11,15 +11,17 @@ import { fileURLToPath } from "node:url";
 import { measurementGroups, SCIENCE_UPLOAD_TYPE, scientificMeasurementCsv } from "../shared/scientific-data.js";
 import { createScientificStore } from "../server/scientific/store.js";
 import { createIntelligenceVectors } from "../server/scientific/intelligence/vectors.js";
+import { internalCredential, pythonExecutable, stagePythonApi, startPythonApi, usePythonApi } from "./python-backend-runtime.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const staging = await mkdtemp(join(tmpdir(), "scrapetx-scientific-"));
 const serviceToken = randomBytes(32).toString("hex");
 const workspace = randomBytes(32).toString("hex");
 const projectId = randomUUID();
-let apiProcess, scientificProcess;
+let apiProcess, scientificProcess, gatewayProcess;
 let errors = "";
 const stageDirectory = process.env.SCIENTIFIC_STAGING_DIR;
+const dockingBinary = process.env.DOCKING_VERIFY_BINARY;
 
 function stagingConnection() {
   if (!stageDirectory) return null;
@@ -69,10 +71,13 @@ async function eventually(check, message) {
 
 try {
   const cloud = stagingConnection();
-  await Promise.all(["server", "shared", "package.json"].map(target => cp(join(root, target), join(staging, target), { recursive: true })));
+  await Promise.all(["server", "shared", "package.json", ...(dockingBinary ? ["fixtures/docking"] : [])]
+    .map(target => cp(join(root, target), join(staging, target), { recursive: true })));
   await symlink(join(root, "node_modules"), join(staging, "node_modules"), "dir");
   const sciencePort = await freePort();
   const apiPort = await freePort();
+  const gatewayPort = usePythonApi ? await freePort() : apiPort;
+  const credential = internalCredential();
   const scientificDirectory = join(root, "scientific-service");
   const python = process.env.SCIENTIFIC_PYTHON ? resolve(process.env.SCIENTIFIC_PYTHON) : join(scientificDirectory, ".venv", "bin", "python");
   scientificProcess = launch(python, ["-m", "uvicorn", "scrapetx_science.app:app", "--host", "127.0.0.1", "--port", String(sciencePort), "--no-access-log"],
@@ -82,10 +87,28 @@ try {
     return launch(process.execPath, ["server/index.js"], staging, {
       HOST: "127.0.0.1", PORT: String(apiPort), NODE_ENV: "production",
       SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
+      ...(usePythonApi ? { SCRAPETX_LEGACY_PRIVATE: "1", SCRAPETX_INTERNAL_TOKEN: credential,
+        SCRAPETX_PYTHON_URL: "http://127.0.0.1:" + gatewayPort, SCRAPETX_PYTHON_MOLECULES: "1", SCRAPETX_PYTHON_SCIENCE: "1" } : {}),
+      ...(dockingBinary ? { DOCKING_VINA_PATH: resolve(dockingBinary), SCRAPETX_PYTHON_DOCKING: usePythonApi ? "1" : "0" } : {}),
       ...cloud,
     });
   }
-  const origin = "http://127.0.0.1:" + apiPort;
+  function startGateway() {
+    const child = startPythonApi({ root, cwd: staging, port: gatewayPort, output: ["ignore", "ignore", "pipe"], env: {
+      PATH: process.env.PATH, NODE_ENV: "production", SCRAPETX_LEGACY_URL: "http://127.0.0.1:" + apiPort,
+      SCRAPETX_INTERNAL_TOKEN: credential, SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
+      SCRAPETX_PYTHON_MOLECULES: "1", SCRAPETX_PYTHON_SCIENCE: "1", ...cloud,
+      ...(dockingBinary ? { SCRAPETX_PYTHON_DOCKING: "1" } : {}),
+    } });
+    child.stderr.on("data", chunk => { errors = (errors + chunk).slice(-2000); });
+    child.on("error", failure => { errors = failure.code || failure.name; });
+    return child;
+  }
+  if (usePythonApi) {
+    await stagePythonApi(root, staging);
+    gatewayProcess = startGateway();
+  }
+  const origin = "http://127.0.0.1:" + gatewayPort;
   const call = async (method, path, body, extra = {}) => {
     const response = await fetch(origin + path, {
       method, headers: {
@@ -149,8 +172,49 @@ try {
   const study = analysis.result.studies[0];
   const reviewPath = "/api/scientific/jobs/" + analysis.id + "/screening/" + study.id;
   await call("PATCH", reviewPath, { decision: "review", reason: "Confirm synthetic report provenance" });
-  await stop(apiProcess);
-  let interruptedJob, leasedJob, cloudStore;
+  const figureUpload = await call("POST", "/api/scientific/documents", {
+    authorized: true, files: [{
+      name: "methylxanthines-2016-fig1.png",
+      data: (await readFile(join(root, "fixtures", "scientific", "vision", "methylxanthines-2016-fig1.png"))).toString("base64"),
+    }],
+  }, { "Content-Type": SCIENCE_UPLOAD_TYPE });
+  const figureDoc = await completed(figureUpload.id);
+  const vectorPdf = await completed((await call("POST", "/api/scientific/documents", {
+    authorized: true, files: [{
+      name: "synthetic-calibration.pdf",
+      data: (await readFile(join(root, "fixtures", "scientific", "vision", "synthetic-calibration.pdf"))).toString("base64"),
+    }],
+  }, { "Content-Type": SCIENCE_UPLOAD_TYPE })).id);
+  const figureReport = await completed((await call("POST", "/api/scientific/reports", {
+    title: "Figure source verification", documentIds: [figureDoc.id, vectorPdf.id],
+  })).id);
+  const path = "/api/scientific/jobs/" + figureReport.id + "/figures";
+  const figure = await completed((await call("POST", path, {
+    documentId: figureDoc.id, figureId: figureDoc.result.figures[0].id, classification: "multi-compound",
+  })).id);
+  const draft = await call("PATCH", "/api/scientific/jobs/" + figure.id + "/structures", {
+    revision: figure.revision, label: "Caffeine", smiles: "Cn1c(=O)c2c(ncn2C)n(C)c1=O", status: "human-verified",
+    confirmSource: true, attach: true,
+  });
+  assert.equal(draft.result.structures[0].molecule.inchiKey, "RYYVLZVUVIJVGH-UHFFFAOYSA-N");
+  assert.ok(figure.result.source.location.sha256 && figure.result.source.imageDigest);
+  const linked = (await call("GET", path)).jobs[0];
+  assert.equal(linked.attachments[0].label, "Caffeine");
+  assert.equal(linked.source.imageDigest, figure.result.source.imageDigest);
+  const graph = await completed((await call("POST", path, {
+    documentId: vectorPdf.id, figureId: vectorPdf.result.figures[0].id, classification: "line-graph",
+    fileId: vectorPdf.files[0].id, page: 1, region: [0, 0, 1, 1],
+  })).id);
+  const estimates = await call("PATCH", "/api/scientific/jobs/" + graph.id + "/digitizations", {
+    revision: graph.revision, axes: {
+      x: { scale: "linear", unit: "s", anchors: [{ x: .15, y: 235 / 300, value: 0 }, { x: .85, y: 235 / 300, value: 10 }] },
+      y: { scale: "log", unit: "AU", anchors: [{ x: .15, y: 235 / 300, value: 1 }, { x: .15, y: 55 / 300, value: 100 }] },
+    }, series: [{ name: "Calibration geometry fixture", points: [{ x: .5, y: 145 / 300 }] }],
+  });
+  assert.equal(estimates.result.digitizations[0].series[0].points[0].y, 10);
+  assert.equal(estimates.result.digitizations[0].kind, "digitized-estimate");
+  assert.equal((await call("GET", "/api/scientific/jobs/" + figureReport.id)).result.measurements.length, 0);
+  await Promise.all([stop(gatewayProcess), stop(apiProcess)]);
   if (cloud) {
     const browserRequest = await fetch(cloud.SUPABASE_URL + "/rest/v1/zntx_scientific_jobs?select=id", {
       headers: { apikey: cloud.SUPABASE_PUBLISHABLE_KEY, "X-Workspace-Token": workspace },
@@ -173,47 +237,82 @@ try {
     assert.ok([401, 403, 404].includes(publicRank.status), "Browser credentials must lack pgvector RPC privileges.");
     await publicRank.body?.cancel();
     vectors.close();
-    cloudStore = createScientificStore({ env: cloud });
+    if (usePythonApi) execFileSync(pythonExecutable(root), ["-m", "unittest", "backend.tests.test_cloud", "-v"], {
+      cwd: root, env: { PATH: process.env.PATH, ...cloud, BACKEND_TEST_STAGING: "1" }, stdio: "inherit",
+    });
+  }
+  const jobStore = createScientificStore({ directory: join(staging, ".data", "scientific"), env: cloud || {} });
+  let interruptedJob, leasedJob;
+  try {
     const fixture = {
       workspace_hash: createHash("sha256").update(workspace).digest("hex"), id: randomBytes(32).toString("hex"),
       project_id: projectId, kind: "molecule", title: "Interrupted fixture", input_bytes: 0,
       input: { smiles: "CCO", label: "Recovered calculation" },
     };
-    const row = await cloudStore.create(fixture);
-    const lease = await cloudStore.patch(row, { status: "running", stage: "Fixture interrupted", lease_until: "2020-01-01T00:00:00.000Z", attempt: 1 });
-    assert.equal(await cloudStore.patch(row, { status: "cancelled" }), null);
+    const row = await jobStore.create(fixture);
+    const lease = await jobStore.patch(row, { status: "running", stage: "Fixture interrupted", lease_until: "2020-01-01T00:00:00.000Z", attempt: 1 });
+    assert.equal(await jobStore.patch(row, { status: "cancelled" }), null);
     assert.equal(lease.status, "running");
     interruptedJob = row.id;
-    const future = await cloudStore.create({ ...fixture, id: randomBytes(32).toString("hex") });
-    leasedJob = await cloudStore.patch(future, {
+    const future = await jobStore.create({ ...fixture, id: randomBytes(32).toString("hex") });
+    leasedJob = await jobStore.patch(future, {
       status: "running", stage: "Fixture active", lease_until: new Date(Date.now() + 120_000).toISOString(), attempt: 1,
     });
-  }
-  apiProcess = startApi();
-  await ready();
-  assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
-  assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
-  assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
-  if (interruptedJob) {
-    await eventually(async () => (await call("GET", "/api/scientific/jobs/" + interruptedJob)).stage === "Interrupted", "The expired PostgreSQL lease did not recover.");
+    if (usePythonApi) gatewayProcess = startGateway();
+    apiProcess = startApi();
+    await ready();
+    await eventually(async () => (await call("GET", "/api/scientific/jobs/" + interruptedJob)).stage === "Interrupted", "The expired lease did not recover after restart.");
     await call("POST", "/api/scientific/jobs/" + interruptedJob + "/retry", {});
     assert.equal((await completed(interruptedJob)).attempt, 2);
     const cancelPath = "/api/scientific/jobs/" + leasedJob.id + "/cancel";
     const outsider = await fetch(origin + cancelPath, { method: "POST", headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } });
     assert.equal(outsider.status, 404);
     assert.equal((await call("POST", cancelPath, {})).status, "cancelled");
-    assert.equal(await cloudStore.patch(leasedJob, { stage: "Late worker update" }), null);
+    assert.equal(await jobStore.patch(leasedJob, { stage: "Late worker update" }), null);
     assert.equal((await call("GET", "/api/scientific/jobs/" + leasedJob.id)).status, "cancelled");
+  } finally {
+    jobStore.close();
   }
+  await ready();
+  assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
+  assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
+  assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
+  assert.ok((await call("GET", path)).jobs.some(job => job.attachments[0]?.label === "Caffeine"));
   const svg = await fetch(origin + "/api/scientific/jobs/" + molecule.id + "/files/structure", { headers: { "X-Workspace-Token": workspace } });
   assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
   assert.match(await svg.text(), /<svg/);
   assert.equal((await fetch(origin + "/api/scientific/jobs/" + document.id, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
-  console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
+  if (dockingBinary) {
+    const status = await call("GET", "/api/docking/status");
+    assert.equal(status.configured, true, "Provide the installed official Vina executable");
+    const example = await call("GET", "/api/docking/example");
+    const job = await call("POST", "/api/docking/jobs", { receptor: example.receptor, ligand: example.ligand, box: example.box,
+      name: "Prepared docking fixture", exhaustiveness: 1, numModes: 2, seed: 42 });
+    const run = async () => {
+      for (let i = 0; i < 280; i++) {
+        const saved = await call("GET", "/api/docking/jobs/" + job.id);
+        assert.notEqual(saved.status, "failed", saved.error);
+        if (saved.status === "completed") return saved;
+        await delay(200);
+      }
+      assert.fail("Vina fixture did not complete");
+    };
+    const result = await run();
+    assert.ok(result.energies.length >= 1 && Number.isFinite(result.energies[0].affinity));
+    assert.equal(result.inputs.ligand.sha256, createHash("sha256").update(example.ligand.text).digest("hex"));
+    const scorePath = "/api/docking/jobs/" + job.id + "/files/scores.csv";
+    const exported = await fetch(origin + scorePath, { headers: { "X-Workspace-Token": workspace } });
+    assert.match(await exported.text(), new RegExp("^mode,affinity_kcal_mol,rmsd_lower_angstrom,rmsd_upper_angstrom\\n1,"));
+    assert.equal((await fetch(origin + scorePath, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
+    console.log("PASS: prepared AutoDock Vina tutorial through the " + (usePythonApi ? "Python" : "Express") + " queue, provenance and scoped CSV download.");
+  }
+  console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + ", " + (usePythonApi ? "Python ingress" : "Express ingress") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
   console.log("PASS: report-linked analysis, source-backed measurements, screening decision persistence and reopening.");
-  if (cloud) console.log("PASS: browser-role denial, workspace-scoped cancellation, stale-write rejection and PostgreSQL lease recovery with a retry.");
+  console.log("PASS: source-linked figure jobs, RDKit structure review, report attachment, and separate graph estimates.");
+  console.log("PASS: workspace-scoped cancellation, stale-write rejection, and restart recovery with a retry.");
+  if (cloud) console.log("PASS: browser-role denial for scientific job records and vector RPC.");
   if (cloud) console.log("PASS: pgvector write, cache read, cosine RPC and project scope through PostgREST.");
 } finally {
-  await Promise.all([stop(apiProcess), stop(scientificProcess)]);
+  await Promise.all([stop(gatewayProcess), stop(apiProcess), stop(scientificProcess)]);
   await rm(staging, { recursive: true, force: true });
 }

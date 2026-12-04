@@ -1,0 +1,56 @@
+.vision-stack { display: grid; min-width: 0; gap: 13px; }
+.vision-stack > :is(h2, h3, p), .vision-meta, .vision-passage { margin: 0; }
+.vision-stack > .field-label, .vision-fields .field-label, .vision-coordinates .field-label { width: 100%; margin: 0; min-width: 0; }
+.vision-stack :is(code, dd, small) { overflow-wrap: anywhere; }
+.vision-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 154px), 1fr)); gap: 10px; }
+.vision-thumbnail { display: grid; align-content: start; min-width: 0; gap: 6px; padding: 9px; text-align: left; cursor: pointer; }
+.vision-gallery .vision-thumbnail { border: 1px solid var(--science-line); background: var(--panel); border-radius: 9px; color: var(--science-ink); }
+.vision-gallery .vision-thumbnail[aria-pressed="true"] { border-color: var(--science-accent); background: var(--science-soft); }
+.vision-thumbnail strong { overflow-wrap: anywhere; }
+.vision-thumbnail small { color: var(--muted); }
+.vision-thumbnail-image { height: 78px; display: grid; place-items: center; overflow: hidden; color: var(--muted); }
+.vision-thumbnail-image img { width: 100%; height: 78px; object-fit: contain; }
+.vision-fields { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.vision-fields.vision-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.vision-fieldset { min-width: 0; padding: 9px 12px 12px; margin: 0; border: 1px solid var(--science-line); border-radius: 9px; }
+.vision-fieldset .field-label { margin-bottom: 8px; }
+.vision-fieldset legend { padding: 0 5px; font-weight: 680; }
+.vision-preview, .vision-map, .vision-structure-record img { display: block; max-width: min(100%, 840px); border-radius: 9px; border: 1px solid var(--science-line); background: white; }
+.vision-preview { max-height: 580px; object-fit: contain; }
+.vision-map { width: fit-content; position: relative; overflow: hidden; }
+.vision-map img { display: block; max-width: 100%; height: auto; }
+.vision-map svg { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; }
+.vision-map circle { pointer-events: none; }
+.vision-region { fill: #5466ad20; stroke: #34478c; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.vision-model-crop { fill: none; stroke: #2e6449; stroke-width: 2; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke; }
+.vision-anchor { fill: #34478c; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
+.vision-marked { fill: none; stroke: #972925; stroke-width: 2; vector-effect: non-scaling-stroke; }
+.vision-coordinates { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; width: 100%; align-items: end; gap: 8px; }
+.vision-coordinates .btn, .vision-stack button { min-height: 44px; }
+.vision-point-list { max-height: 270px; padding-left: 24px; overflow-y: auto; }
+.vision-point-list li .btn { margin: 4px 10px; }
+.vision-supplement { background: var(--science-soft); border: 1px solid var(--science-line); border-radius: 9px; padding: 11px 13px; }
+.vision-supplement ul { margin: 5px 0; padding-inline-start: 25px; }
+.vision-chart { max-width: 800px; border: 1px solid var(--science-line); border-radius: 9px; padding: 12px; }
+.vision-chart circle { cursor: pointer; stroke: white; stroke-width: 1; }
+.vision-chart circle:focus { stroke: var(--science-ink); stroke-width: 2; }
+.vision-chart svg { display: block; width: 100%; color: var(--science-ink); font-size: 12px; }
+.vision-chart i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+.vision-structure-record { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; gap: 14px; }
+.vision-structure-record figure { margin: 0; min-width: 0; }
+.vision-structure-record img { width: 100%; }
+.vision-structure-record figcaption, .vision-meta dt, .vision-history small { color: var(--muted); font-size: 13px; }
+.vision-meta dt { margin-top: 6px; }
+.vision-meta dd { margin: 2px 0; }
+.vision-sketcher { overflow: auto; border: 1px solid var(--science-line); border-radius: 9px; padding: 8px; }
+.vision-sketcher-canvas { min-width: 550px; height: clamp(450px, 68vh, 690px); position: relative; }
+.vision-sketcher > .btn { margin-top: 10px; }
+.vision-start { justify-self: start; }
+.vision-passage { padding: 8px 14px; border-left: 3px solid var(--science-accent); background: var(--science-soft); }
+.vision-history { display: grid; gap: 5px; border-top: 1px solid var(--science-line); padding: 12px 0 0; }
+.vision-history p { margin: 0; }
+@media (max-width: 620px) {
+  .vision-structure-record, .vision-coordinates { grid-template-columns: minmax(0, 1fr); }
+  .vision-fields.vision-four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .vision-coordinates button { justify-self: start; }
+}

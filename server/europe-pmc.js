@@ -9,7 +9,6 @@ function retryAfter(value, now) {
   const millis = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
   return Number.isFinite(millis) ? Math.max(0, millis) : null;
 }
-
 function failure(message, code, status, attempts, retryable = false, extra = {}) {
   return Object.assign(new Error(message), {
     code, status, source: "Europe PMC", retryable, attempts, ...extra,
@@ -34,12 +33,30 @@ async function bytesFrom(response, maximum) {
 
 export function createEuropePmcTransport({
   fetchImpl = globalThis.fetch, totalMs = 15_000, maximum = 8_000_000,
-  baseDelayMs = 350, maxDelayMs = 2200, wait = delay, now = Date.now,
+  baseDelayMs = 350, maxDelayMs = 2200, wait = delay, now = Date.now, bridge = null,
 } = {}) {
   return async function retrieve(url, { xml = false } = {}) {
     const parsed = new URL(url);
     if (parsed.origin !== ORIGIN || !parsed.pathname.startsWith("/europepmc/webservices/rest/"))
       throw new Error("Invalid Europe PMC URL.");
+    if (bridge) {
+      const pmcid = parsed.pathname.match(/^\/europepmc\/webservices\/rest\/(PMC\d{1,12})\/fullTextXML$/)?.[1];
+      const query = parsed.pathname === "/europepmc/webservices/rest/search" ? parsed.searchParams.get("query") : null;
+      if (!(xml ? pmcid : query)) throw Error("Invalid Europe PMC operation.");
+      let response, result;
+      try {
+        response = await bridge("europe-pmc", xml ? { pmcid } : { query }, AbortSignal.timeout(totalMs + 2500));
+        result = await response.json();
+      } catch (error) {
+        const timeout = error.name === "TimeoutError" || error.name === "AbortError";
+        throw failure(timeout ? "Europe PMC exceeded its request deadline." : "The Europe PMC connection is unavailable.",
+          timeout ? "PROVIDER_TIMEOUT" : "PROVIDER_UNAVAILABLE", timeout ? 504 : 502, [], true);
+      }
+      if (!response.ok)
+        throw failure(result.error, result.code, response.status, result.attempts || [], result.retryable === true,
+          result.retryAfterMs == null ? {} : { retryAfterMs: result.retryAfterMs });
+      return { data: xml ? Buffer.from(result.data, "base64") : result.data, retrieval: result.retrieval };
+    }
     const started = now();
     const overall = AbortSignal.timeout(totalMs);
     const attempts = [];

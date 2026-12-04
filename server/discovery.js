@@ -1,6 +1,7 @@
 import express from "express";
 import { crossrefPaper, europePaper } from "./research.js";
 import { createEuropePmcTransport, EUROPE_PMC_REST } from "./europe-pmc.js";
+import { pythonBridge } from "./python-bridge.js";
 
 const stopWords = new Set(
   "a an and are as at be by for from how in is it of on or that the this to was were what which with does do study research review paper papers".split(
@@ -366,7 +367,8 @@ export function createDiscoveryRouter({
   const pending = new Map();
   const articleCache = new Map();
   let articleBytes = 0;
-  const europePmc = createEuropePmcTransport({ fetchImpl, totalMs: timeoutMs, maximum: maxBytes, ...europePmcOptions });
+  const europePmc = createEuropePmcTransport({ fetchImpl, totalMs: timeoutMs, maximum: maxBytes,
+    bridge: fetchImpl === globalThis.fetch ? pythonBridge() : null, ...europePmcOptions });
   async function crossrefMetadata(url) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {

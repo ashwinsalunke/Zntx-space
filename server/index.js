@@ -29,11 +29,26 @@ import { createLibrarySyncRouter } from "./library-sync.js";
 import { createDockingRouter } from "./docking.js";
 import { createProjectWriter } from "./project-context.js";
 import { createScientificRouter } from "./scientific/router.js";
+import { timingSafeEqual } from "node:crypto";
 const writeProjectRecord = createProjectWriter({ getRecord, putRecord });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = express();
 app.disable("x-powered-by");
 if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
+const privateCompatibility = process.env.SCRAPETX_LEGACY_PRIVATE === "1";
+if (privateCompatibility) {
+  const secret = process.env.SCRAPETX_INTERNAL_TOKEN || "";
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret)) throw Error("Configure the private compatibility credential.");
+  const expected = Buffer.from(secret);
+  const authenticatePrivate = (req, res, next) => {
+    const supplied = Buffer.from(req.get("X-Scrapetx-Internal") || "");
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+      return res.status(401).json({ error: "Private compatibility authentication required." });
+    next();
+  };
+  app.use(["/api", "/_private"], authenticatePrivate);
+  app.use("/_private", express.json({ limit: "16kb", inflate: false }));
+}
 app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
   res.set({
@@ -45,6 +60,8 @@ app.use((req, res, next) => {
 });
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
+  // The authenticated gateway has already checked the browser origin.
+  if (privateCompatibility) return next();
   const origin = req.get("origin");
   const sameOrigin =
     process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`;
@@ -60,8 +77,9 @@ app.use("/api", (req, res, next) => {
 // Bound anonymous public traffic. Keys/models are never exposed to clients.
 const rates = new Map();
 app.use("/api", (req, res, next) => {
+  if (privateCompatibility) return next();
   const paid = /^\/ai\/(?:generate|evidence)\/?$/i.test(req.path);
-  const scientificReport = req.method === "POST" && /^\/scientific\/(?:reports|jobs\/[a-f0-9]{64}\/(?:intelligence|retry))\/?$/.test(req.path);
+  const scientificReport = req.method === "POST" && /^\/scientific\/(?:reports|jobs\/[a-f0-9]{64}\/(?:figures|intelligence|retry))\/?$/.test(req.path);
   const key = (req.ip || "local") + (paid ? ":ai-generate" : scientificReport ? ":scientific-reports" : ":research");
   const max = paid || scientificReport ? 30 : 300;
   const windowMs = paid || scientificReport ? 3600000 : 60000;
@@ -107,8 +125,9 @@ app.get("/api/config", (req, res) =>
 );
 app.use("/api/source-pdf", createPublicPdfRouter());
 app.use("/api/biomedical", biomedicalRouter);
-const dockingRouter = createDockingRouter();
+const dockingRouter = createDockingRouter({ pythonQueue: privateCompatibility && process.env.SCRAPETX_PYTHON_DOCKING === "1" });
 app.use("/api/docking", dockingRouter);
+if (privateCompatibility) app.post("/_private/docking/execute", dockingRouter.runClaim);
 const scientificRouter = createScientificRouter({
   directory: process.env.SCIENTIFIC_DATA_DIR || undefined,
   openArticleXml: discoveryRouter.openArticleXml,
@@ -116,6 +135,10 @@ const scientificRouter = createScientificRouter({
   lookupDrugs: biomedicalRouter.lookupDrugs,
 });
 app.use("/api/scientific", scientificRouter);
+if (privateCompatibility) {
+  app.get("/_private/scientific/ready", scientificRouter.readyForClaims);
+  app.post("/_private/scientific/execute", scientificRouter.runClaim);
+}
 // Stop native calculations if this server exits or the development watcher restarts it.
 process.once("exit", () => { dockingRouter.close(); });
 let dockingShutdown = false;
@@ -348,6 +371,7 @@ app.delete("/api/records/:collection/:id", async (req, res, next) => {
 });
 // API typos must never fall through to the HTML application shell.
 app.use("/api", (req, res) => res.status(404).json({ error: "API endpoint not found." }));
+app.use("/_private", (req, res) => res.status(404).json({ error: "API endpoint not found." }));
 if (process.env.NODE_ENV === "production") {
   app.use(express.static(path.join(root, "dist")));
   app.use("/assets", (req, res) => res.status(404).type("text/plain").send("Asset not found."));

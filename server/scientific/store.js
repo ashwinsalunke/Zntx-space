@@ -24,12 +24,13 @@ export function scienceFailure(message, status = 400) {
 }
 
 const jsonFields = new Set(["input", "result", "usage_log"]);
+const projectedJson = ["attachments", "source"];
 const toSql = (field, value) => jsonFields.has(field) && value !== null ? JSON.stringify(value) : value;
 
 function fromSql(row) {
   if (!row) return null;
   const restored = { ...row };
-  for (const field of jsonFields) {
+  for (const field of [...jsonFields, ...projectedJson]) {
     if (typeof restored[field] === "string") restored[field] = JSON.parse(restored[field]);
   }
   return restored;
@@ -63,9 +64,11 @@ function sqliteOperations(directory) {
     get: (workspace, id) => one("SELECT * FROM " + TABLE + " WHERE workspace_hash=? AND id=?", workspace, id),
     list: (workspace, project) => all("SELECT " + SUMMARY + " FROM " + TABLE + " WHERE workspace_hash=? AND project_id=? ORDER BY updated_at DESC LIMIT " + SCIENCE_MAX_WORKSPACE_JOBS, workspace, project),
     children: (workspace, project, parent) => all("SELECT " + SUMMARY + ",parent_id FROM " + TABLE + " WHERE workspace_hash=? AND project_id=? AND parent_id=? ORDER BY created_at DESC LIMIT " + SCIENCE_MAX_WORKSPACE_JOBS, workspace, project, parent),
+    figures: (workspace, project, parent) => all("SELECT " + SUMMARY + ",parent_id,json_extract(result,'$.attachments') AS attachments,json_extract(result,'$.source') AS source FROM " + TABLE
+      + " WHERE workspace_hash=? AND project_id=? AND parent_id=? AND kind='figure' ORDER BY updated_at DESC LIMIT " + SCIENCE_MAX_WORKSPACE_JOBS, workspace, project, parent),
     usage: () => all("SELECT workspace_hash,status,input_bytes FROM " + TABLE + " LIMIT " + (SCIENCE_MAX_JOBS + 1)),
-    queued: (limit) => all("SELECT * FROM " + TABLE + " WHERE status='queued' ORDER BY created_at,id LIMIT ?", limit),
-    expired: (timestamp) => all("SELECT * FROM " + TABLE + " WHERE status='running' AND lease_until<=? ORDER BY lease_until LIMIT 12", timestamp),
+    queued: (limit, skip = "") => all("SELECT * FROM " + TABLE + " WHERE status='queued' AND kind<>? ORDER BY created_at,id LIMIT ?", skip, limit),
+    expired: (timestamp, skip = "") => all("SELECT * FROM " + TABLE + " WHERE status='running' AND lease_until<=? AND kind<>? ORDER BY lease_until LIMIT 12", timestamp, skip),
     create: (row) => {
       const fields = Object.keys(row);
       return one("INSERT INTO " + TABLE + " (" + fields.join(",") + ") VALUES (" + fields.map(() => "?").join(",")
@@ -124,9 +127,15 @@ function cloudOperations(options) {
       workspace_hash: "eq." + workspace, project_id: "eq." + project, parent_id: "eq." + parent,
       select: SUMMARY + ",parent_id", order: "created_at.desc", limit: SCIENCE_MAX_WORKSPACE_JOBS,
     }),
+    figures: (workspace, project, parent) => request("GET", {
+      workspace_hash: "eq." + workspace, project_id: "eq." + project, parent_id: "eq." + parent, kind: "eq.figure",
+      select: SUMMARY + ",parent_id,attachments:result->attachments,source:result->source",
+      order: "updated_at.desc", limit: SCIENCE_MAX_WORKSPACE_JOBS,
+    }),
     usage: () => request("GET", { select: "workspace_hash,status,input_bytes", limit: SCIENCE_MAX_JOBS + 1 }),
-    queued: (limit) => request("GET", { status: "eq.queued", order: "created_at.asc,id.asc", limit }),
-    expired: (timestamp) => request("GET", { status: "eq.running", lease_until: "lte." + timestamp, order: "lease_until.asc", limit: 12 }),
+    queued: (limit, skip) => request("GET", { status: "eq.queued", ...(skip ? { kind: "neq." + skip } : {}), order: "created_at.asc,id.asc", limit }),
+    expired: (timestamp, skip) => request("GET", { status: "eq.running", ...(skip ? { kind: "neq." + skip } : {}),
+      lease_until: "lte." + timestamp, order: "lease_until.asc", limit: 12 }),
     create: async (row) => (await request("POST", { on_conflict: "workspace_hash,id" }, row,
       "resolution=ignore-duplicates,return=representation"))[0] || null,
     patch: async (row, delta) => (await request("PATCH", {
@@ -150,6 +159,7 @@ export function createScientificStore({ directory, env = process.env, fetchImpl 
     get: (...args) => initialize().get(...args),
     list: (...args) => initialize().list(...args),
     children: (...args) => initialize().children(...args),
+    figures: (...args) => initialize().figures(...args),
     queued: (...args) => initialize().queued(...args),
     expired: (...args) => initialize().expired(...args),
     usage: () => initialize().usage(),

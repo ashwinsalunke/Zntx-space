@@ -1,0 +1,8 @@
+fastapi==0.165.0
+# FastAPI 0.165 uses the logger signature from OpenTelemetry 1.45.
+opentelemetry-api==1.45.3
+uvicorn==0.55.0
+httpx==0.29.0
+pydantic==2.14.4
+python-dotenv==1.2.2
+cryptography==51.0.1

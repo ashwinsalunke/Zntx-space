@@ -45,7 +45,7 @@ function checkTableReading(item, table) {
 }
 
 export function documentResult(row, output) {
-  if (output.version !== SCIENCE_PARSER_VERSION || !["jats", "pdf", "csv"].includes(output.format) || !output.source
+  if (output.version !== SCIENCE_PARSER_VERSION || !["jats", "pdf", "csv", "image"].includes(output.format) || !output.source
       || !["sections", "tables", "figures", "measurements", "warnings"].every(key => Array.isArray(output[key])))
     throw resultError();
   const { files, pmcid } = row.input;
@@ -73,7 +73,11 @@ export function documentResult(row, output) {
     if (figure.fileId) {
       const asset = output.assets?.[figure.fileId];
       if (!asset || asset.mediaType !== "image/png") throw resultError();
-      validateRaster(decodeScientificBytes(asset.data, 1024 * 1024), asset.mediaType);
+      const image = decodeScientificBytes(asset.data, 1024 * 1024);
+      const dimensions = validateRaster(image, asset.mediaType);
+      const digest = sha256(image);
+      if ((figure.imageDigest && figure.imageDigest !== digest) || (asset.sha256 && asset.sha256 !== digest)) throw resultError();
+      return { ...figure, imageDigest: digest, dimensions };
     }
     return figure;
   });

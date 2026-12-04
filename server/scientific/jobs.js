@@ -22,7 +22,7 @@ function checkCapacity(usage, workspace, newBytes, create) {
     throw scienceFailure("The scientific original-file storage limit has been reached.", 429);
 }
 
-export function createScientificJobs({ store, execute, enabled = true, pollMs = 8000, now = Date.now, concurrency = 2, onFailure = () => {} }) {
+export function createScientificJobs({ store, execute, enabled = true, pollMs = 8000, now = Date.now, concurrency = 2, excludedKind = "", onFailure = () => {} }) {
   const running = new Map();
   let admission = Promise.resolve();
   let pendingAdmissions = 0;
@@ -98,12 +98,12 @@ export function createScientificJobs({ store, execute, enabled = true, pollMs = 
   function pump() {
     if (pumping || closed || !enabled) return pumping;
     pumping = (async () => {
-      for (const row of await store.expired(new Date(now()).toISOString())) {
+      for (const row of await store.expired(new Date(now()).toISOString(), excludedKind)) {
         if (!running.has(jobKey(row)))
           await store.patch(row, { status: "failed", stage: "Interrupted", lease_until: null, error: "A prior attempt stopped before it finished. Retry this job." });
       }
       if (running.size >= concurrency || closed) return;
-      for (const row of await store.queued(12)) {
+      for (const row of await store.queued(12, excludedKind)) {
         if (running.size >= concurrency || closed) break;
         const key = jobKey(row);
         if (running.has(key)) continue;

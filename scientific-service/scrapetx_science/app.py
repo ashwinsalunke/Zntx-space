@@ -10,12 +10,20 @@ from fastapi import FastAPI, HTTPException, Request
 from starlette.requests import ClientDisconnect
 
 from .limits import MAX_REQUEST_BYTES, PARSER_VERSION
+from .recognizer import model_available
 
 
-def create_app(token=None):
+def create_app(token=None, *, processing_timeout=45, recognition_timeout=82):
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     secret = os.environ.get("SCIENTIFIC_SERVICE_TOKEN", "") if token is None else token
     workers = asyncio.Semaphore(2)
+    vision_worker = asyncio.Semaphore(1)
+    recognition_python = os.environ.get("SCIENTIFIC_RECOGNITION_PYTHON", "")
+    recognition_home = os.environ.get("SCIENTIFIC_RECOGNITION_HOME", "")
+
+    def recognition_ready():
+        return (os.path.isabs(recognition_python) and os.path.isfile(recognition_python)
+                and os.access(recognition_python, os.X_OK) and model_available(recognition_home))
 
     def authorize(request):
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", secret):
@@ -32,20 +40,26 @@ def create_app(token=None):
             "version": PARSER_VERSION, "jats": True, "datasets": True,
             "pdf": importlib.util.find_spec("pdfplumber") is not None,
             "rdkit": importlib.util.find_spec("rdkit") is not None,
+            "figureRegions": importlib.util.find_spec("pdfplumber") is not None,
+            "chemicalRecognition": recognition_ready(),
         }
 
     async def invoke(operation, request):
         authorize(request)
         if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
             raise HTTPException(415, "Use application/json.")
-        if workers.locked():
+        recognition = operation == "recognize"
+        pool = vision_worker if recognition else workers
+        if recognition and not recognition_ready():
+            raise HTTPException(503, "Configure the optional CPU recognition worker and its approved model.")
+        if pool.locked():
             raise HTTPException(429, "Scientific processing is busy. Retry shortly.")
-        async with workers:
+        async with pool:
             body = bytearray()
             try:
                 async with asyncio.timeout(10):
                     async for chunk in request.stream():
-                        if len(body) + len(chunk) > MAX_REQUEST_BYTES:
+                        if len(body) + len(chunk) > (1_440_000 if recognition else MAX_REQUEST_BYTES):
                             raise HTTPException(413, "Scientific request is too large.")
                         body.extend(chunk)
             except (TimeoutError, ClientDisconnect) as error:
@@ -53,14 +67,19 @@ def create_app(token=None):
 
             env = {key: value for key, value in os.environ.items() if key in {"PATH", "LANG", "LC_ALL", "TMPDIR", "SYSTEMROOT"}}
             env.update({"OPENBLAS_NUM_THREADS": "1", "OMP_NUM_THREADS": "1", "PYTHONIOENCODING": "utf-8"})
+            runner = [sys.executable, "-m", "scrapetx_science.worker", operation]
+            if recognition:
+                runner = [recognition_python, "-m", "scrapetx_science.recognizer"]
+                env.update({"PYSTOW_HOME": recognition_home, "CUDA_VISIBLE_DEVICES": "-1", "TF_CPP_MIN_LOG_LEVEL": "3",
+                            "TF_NUM_INTRAOP_THREADS": "2", "TF_NUM_INTEROP_THREADS": "1"})
             child = await asyncio.create_subprocess_exec(
-                sys.executable, "-m", "scrapetx_science.worker", operation,
+                *runner,
                 stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL, env=env,
             )
             pending = asyncio.create_task(child.communicate(body))
             try:
-                async with asyncio.timeout(45):
+                async with asyncio.timeout(recognition_timeout if recognition else processing_timeout):
                     while not pending.done():
                         await asyncio.wait([pending], timeout=0.22)
                         if not pending.done() and await request.is_disconnected():
@@ -91,6 +110,18 @@ def create_app(token=None):
     @app.post("/v1/molecule")
     async def molecule(request: Request):
         return await invoke("molecule", request)
+
+    @app.post("/v1/compare-molecules")
+    async def compare_molecules(request: Request):
+        return await invoke("compare-molecules", request)
+
+    @app.post("/v1/render-figure")
+    async def render_figure(request: Request):
+        return await invoke("render-figure", request)
+
+    @app.post("/v1/recognize-figure")
+    async def recognize_figure(request: Request):
+        return await invoke("recognize", request)
 
     return app
 

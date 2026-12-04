@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,15 +12,28 @@ export function createConnectorVault({ directory = defaultDirectory } = {}) {
     if (db) return;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     const keyPath = path.join(directory, "connector-vault.key");
-    try { writeFileSync(keyPath, randomBytes(32), { flag: "wx", mode: 0o600 }); }
-    catch (error) { if (error.code !== "EEXIST") throw error; }
-    key = readFileSync(keyPath);
-    if (key.length !== 32) throw new Error("The connector vault key is invalid. Restore its secure backup.");
+    if (!existsSync(keyPath)) {
+      const staged = path.join(directory, ".vault-" + randomBytes(12).toString("hex"));
+      try {
+        writeFileSync(staged, randomBytes(32), { flag: "wx", mode: 0o600, flush: true });
+        try { linkSync(staged, keyPath); }
+        catch (error) { if (error.code !== "EEXIST") throw error; }
+      } finally { rmSync(staged, { force: true }); }
+    }
+    const savedKey = readFileSync(keyPath);
+    if (savedKey.length !== 32) throw new Error("The connector vault key is invalid. Restore its secure backup.");
     chmodSync(keyPath, 0o600);
     const dbPath = path.join(directory, "connector-vault.db");
-    db = new DatabaseSync(dbPath);
-    chmodSync(dbPath, 0o600);
-    db.exec("CREATE TABLE IF NOT EXISTS credentials (workspace_hash TEXT NOT NULL, provider TEXT NOT NULL, payload BLOB NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(workspace_hash,provider))");
+    const connection = new DatabaseSync(dbPath);
+    try {
+      chmodSync(dbPath, 0o600);
+      connection.exec("PRAGMA busy_timeout=3000; CREATE TABLE IF NOT EXISTS credentials (workspace_hash TEXT NOT NULL, provider TEXT NOT NULL, payload BLOB NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(workspace_hash,provider))");
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+    key = savedKey;
+    db = connection;
   }
   function identity(token, provider) {
     if (!/^[a-f0-9]{64}$/.test(token || "") || !providers.has(provider)) throw new Error("Invalid private connector scope.");

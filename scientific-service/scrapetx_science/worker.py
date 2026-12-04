@@ -21,9 +21,17 @@ def main():
         if sys.argv[1] == "extract":
             from .extract import extract_bundle
             output = extract_bundle(payload)
-        else:
+        elif sys.argv[1] == "render-figure":
+            from .figures import render_pdf_figure
+            output = render_pdf_figure(payload)
+        elif sys.argv[1] == "compare-molecules":
+            from .molecule import compare_molecules
+            output = compare_molecules(payload)
+        elif sys.argv[1] == "molecule":
             from .molecule import calculate_molecule
             output = calculate_molecule(payload)
+        else:
+            raise ValueError()
         encoded = json.dumps({"result": output}, ensure_ascii=False, allow_nan=False).encode("utf-8")
         if len(encoded) > MAX_RESULT_BYTES:
             raise ScienceError("The extraction exceeded the result limit. Process smaller source files.", 413)

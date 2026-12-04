@@ -30,9 +30,9 @@ async function readJson(response, limit) {
 
 export function createScientificClient({ env = process.env, fetchImpl = globalThis.fetch } = {}) {
   const base = privateEndpoint(env);
-  async function call(route, body, cancel) {
+  async function call(route, body, cancel, timeout = body ? 53_000 : 2500) {
     if (!base) throw scienceFailure("Configure and start the private scientific service.", 503);
-    const signal = AbortSignal.any([AbortSignal.timeout(body ? 53_000 : 2500), ...(cancel ? [cancel] : [])]);
+    const signal = AbortSignal.any([AbortSignal.timeout(timeout), ...(cancel ? [cancel] : [])]);
     let response, data;
     try {
       response = await fetchImpl(base + "/v1/" + route, {
@@ -61,6 +61,9 @@ export function createScientificClient({ env = process.env, fetchImpl = globalTh
     configured: Boolean(base),
     health: () => call("health"),
     extract: (files, signal) => call("extract", { files }, signal),
-    molecule: (smiles, signal) => call("molecule", { smiles }, signal),
+    molecule: (smiles, signal, details = false) => call("molecule", { smiles, details }, signal),
+    compareMolecules: (first, second, signal) => call("compare-molecules", { first, second }, signal),
+    renderFigure: (file, page, region, signal) => call("render-figure", { files: [file], page, region }, signal),
+    recognizeFigure: (asset, segmentation, regions, signal) => call("recognize-figure", { data: asset.data, segmentation, regions }, signal, 88_000),
   };
 }

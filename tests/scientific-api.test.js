@@ -9,6 +9,7 @@ import { createScientificRouter } from "../server/scientific/router.js";
 import { createScientificEmbedder, createScientificExtractor } from "../server/ai.js";
 import { createScientificStore } from "../server/scientific/store.js";
 import { sha256 } from "../server/scientific/jobs.js";
+import { createScientificFiles, scientificBundle } from "../server/scientific/files.js";
 import { prepareScientificAi, validateScientificAi } from "../server/scientific/report.js";
 import { measurementGroups, scientificMeasurementCsv, SCIENCE_UPLOAD_TYPE } from "../shared/scientific-data.js";
 
@@ -50,6 +51,7 @@ async function withScientific(options, run) {
   });
   const app = express();
   app.use(express.json({ limit: "2mb" }));
+  app.post("/_private/scientific/execute", router.runClaim);
   app.use("/api/scientific", router);
   const server = await new Promise(resolve => {
     const active = app.listen(0, "127.0.0.1", () => resolve(active));
@@ -74,7 +76,10 @@ async function withScientific(options, run) {
     }
     assert.fail("Scientific job did not reach " + desired);
   }
-  try { return await run({ request, post, get, wait }); }
+  const executeClaim = async claim => fetch("http://127.0.0.1:" + server.address().port + "/_private/scientific/execute", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(claim),
+  });
+  try { return await run({ request, post, get, wait, executeClaim }); }
   finally {
     await new Promise(resolve => server.close(resolve));
     await router.close();
@@ -248,6 +253,41 @@ test("SQLite reopen recovers expired runs and revision checks reject stale chang
   }
 });
 
+test("the compatibility worker consumes a valid scientific dispatch only once", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scrapetx-science-claim-"));
+  const store = createScientificStore({ directory, env: {} });
+  const bundle = scientificBundle(upload.files);
+  const row = store.create({
+    workspace_hash: sha256(owner), project_id: "research-a", id: "d".repeat(64),
+    kind: "document", title: "Synthetic dataset", input: { files: bundle.manifest, pmcid: "" }, input_bytes: bundle.size,
+  });
+  await createScientificFiles(directory).save(row, bundle.files);
+  const running = store.patch(row, { status: "running", stage: "Preparing inputs",
+    attempt: 1, lease_until: new Date(Date.now() + 60_000).toISOString() });
+  const claim = { workspace_hash: running.workspace_hash, id: running.id, attempt: running.attempt, revision: running.revision };
+  let extractions = 0;
+  try {
+    await withScientific({
+      directory, store, env: { SCRAPETX_PYTHON_SCIENCE: "1", SCRAPETX_LEGACY_PRIVATE: "1",
+        SCRAPETX_PYTHON_URL: "http://127.0.0.1:1", SCRAPETX_INTERNAL_TOKEN: "k".repeat(48) },
+      processor: { configured: true, async extract(files) { extractions++; return extracted(files); } },
+    }, async ({ executeClaim }) => {
+      const responses = await Promise.all([executeClaim(claim), executeClaim(claim)]);
+      const outputs = await Promise.all(responses.map(response => response.text()));
+      assert.deepEqual(responses.map(response => response.status).sort(), [200, 409]);
+      assert.equal(extractions, 1);
+      assert.ok(outputs.some(output => output.includes('"type":"result"')));
+      assert.equal(store.get(running.workspace_hash, running.id).revision, running.revision + 1);
+      const redispatched = await executeClaim({ ...claim, revision: running.revision + 1 });
+      assert.equal(redispatched.status, 409);
+      await redispatched.text();
+    });
+  } finally {
+    store.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("native scientific AI schema, validated inline image and exact value/quote anchoring", async () => {
   let request;
   const gemini = createScientificExtractor({
@@ -293,6 +333,79 @@ test("scientific PostgREST only uses the server key with explicit ownership and 
   assert.equal(requests[1][0].searchParams.get("revision"), "eq.7");
   assert.equal(requests[1][1].headers["X-Workspace-Token"], undefined);
   assert.equal(JSON.parse(requests[1][1].body).revision, 8);
+});
+
+test("figure jobs keep recognition provisional, isolate revisions, and attach only reviewed chemistry", async () => {
+  const stats = {
+    formula: "C2H6O", canonicalSmiles: "CCO", connectivitySmiles: "CCO", isomericSmiles: "CCO",
+    inchiKey: "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", inchi: "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3",
+    svg: "<svg></svg>", molfile: "\nEthanol\nM  END\n", properties: [], functionalGroups: [],
+    stereochemistry: { specified: 0, unassigned: 0 }, fragments: 1,
+  };
+  let waitUntilCancelled = false;
+  let lateResult;
+  let startedModel;
+  const entered = new Promise(resolve => { startedModel = resolve; });
+  const processor = {
+    configured: true,
+    extract: async files => {
+      const result = extracted(files);
+      result.figures[0].caption = "Figure 1 shows the chemical structure of ethanol.";
+      result.figures[0].classification = { kind: "chemical-structure", method: "caption-rule" };
+      return result;
+    },
+    molecule: async () => stats,
+    compareMolecules: async () => ({ similarity: .75, method: "Fixture" }),
+    async recognizeFigure() {
+      if (waitUntilCancelled) return new Promise(resolve => { lateResult = resolve; startedModel(); });
+      return { engine: "Fixture DECIMER", imageDigest: sha256(Buffer.from(PNG, "base64")),
+        candidates: [{ bounds: [0, 0, 1, 1], smiles: "CCO", meanTokenConfidence: .98 }] };
+    },
+  };
+  let calls = 0;
+  const ai = { configured: true, signature: "verified-native", async generate(context) {
+    calls++;
+    assert.equal(context.figureLayout, true);
+    return { layout: "chemical-structure", excerpts: [{ sourceKey: "T1", quote: "chemical structure of ethanol." }], limitations: [] };
+  } };
+  await withScientific({ processor, ai, lookupDrugs: async () => ({ results: [{ cid: 702, inchiKey: stats.inchiKey, name: "Ethanol" }] }) },
+    async ({ post, request, wait }) => {
+      const doc = await wait((await post("/documents", upload)).data.id);
+      const report = await wait((await post("/reports", { documentIds: [doc.id] })).data.id);
+      const parent = "/jobs/" + report.id + "/figures";
+      const initial = { documentId: doc.id, figureId: "figure-1", mode: "recognize" };
+      assert.equal((await post(parent, initial, { project: "research-b" })).status, 404);
+      assert.equal((await post(parent, { ...initial, mode: "interpret" })).status, 403);
+      assert.equal(calls, 0);
+      const job = await wait((await post(parent, initial)).data.id);
+      assert.equal(job.result.candidates[0].verification, "needs-review");
+      assert.equal(job.reportId, report.id);
+      assert.equal((await request(parent)).data.jobs[0].attachments.length, 0);
+      assert.equal((await request("/jobs/" + job.id + "/files/vision-original", { token: other })).status, 404);
+      const path = "/jobs/" + job.id + "/structures";
+      const review = { revision: job.revision, structureId: "region-1", smiles: "CCO", status: "human-verified", attach: true };
+      assert.equal((await request(path, { method: "PATCH", data: review })).status, 400);
+      const checked = await request(path, { method: "PATCH", data: { ...review, confirmSource: true, lookup: true } });
+      assert.equal(checked.status, 200);
+      assert.equal(checked.data.result.structures[0].registry.records[0].cid, "702");
+      assert.equal((await request(parent)).data.jobs[0].attachments[0].verification, "human-verified");
+      assert.equal((await request(path, { method: "PATCH", data: { ...review, confirmSource: true } })).status, 409);
+      const sdf = await request("/jobs/" + job.id + "/files/structure-region-1.sdf", { binary: true });
+      assert.match(sdf.data.toString(), /\$\$\$\$/);
+      assert.match(sdf.data.toString(), /SCRAPETX_FIGURE_SHA256>\n[a-f0-9]{64}/);
+      assert.match(sdf.data.toString(), /SCRAPETX_VERIFICATION>\nhuman-verified/);
+      const interpreted = await wait((await post(parent, { ...initial, mode: "interpret", shareWithAi: true })).data.id);
+      assert.equal(interpreted.result.interpretation.passages[0].quote, "chemical structure of ethanol.");
+      assert.equal(calls, 1);
+      waitUntilCancelled = true;
+      const cancellable = await post(parent, { ...initial, fresh: "cancelled-fixture" });
+      await entered;
+      const id = cancellable.data.id;
+      assert.equal((await post("/jobs/" + id + "/cancel", {})).data.status, "cancelled");
+      lateResult({ engine: "Fixture", imageDigest: job.result.source.imageDigest, candidates: [] });
+      await delay(45);
+      assert.equal((await request("/jobs/" + id)).data.status, "cancelled");
+    });
 });
 
 test("report-linked intelligence records screening, exact evidence and metered public embeddings", async () => {
