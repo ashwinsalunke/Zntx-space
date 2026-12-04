@@ -63,7 +63,7 @@ The scientific benchmarks used repository fixtures and made zero external AI cal
 
 These scans were run on December 4, 2026.
 
-The full npm audit moved from 13 affected package entries to zero after targeted updates. The production npm audit also returned zero. The existing Ketcher version and Node 22 requirement were retained by updating its vulnerable transitive dependencies within their major versions. `pip-audit` reported zero advisories in the two core Python environments after refreshing pip. [body-parser advisory](https://github.com/advisories/GHSA-27r3-jxmh-p828) · [cross-spawn advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [Immutable.js advisory](https://github.com/advisories/GHSA-v56q-mh7h-f735)
+The full npm audit moved from 13 affected package entries to zero after targeted updates. The production npm audit also returned zero. The existing Ketcher version and Node 22 requirement were retained by updating its vulnerable transitive dependencies within their major versions. After refreshing pip, `pip-audit` reported zero advisories in both core Python environments and the optional local DECIMER environment. [body-parser advisory](https://github.com/advisories/GHSA-27r3-jxmh-p828) · [cross-spawn advisory](https://github.com/advisories/GHSA-ghv9-86vm-4v8m) · [Immutable.js advisory](https://github.com/advisories/GHSA-v56q-mh7h-f735)
 
 A clean image initially returned HTTP 500 with FastAPI 0.165 and transitive OpenTelemetry 1.46. Both Python requirements now pin OpenTelemetry API 1.45.3, and the rebuilt images passed the startup tests. Runtime images omit the unused pip and npm executables and their packages. The Debian builds apply the available `zlib1g` and PAM updates.
 
