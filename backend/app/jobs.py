@@ -1,121 +1,136 @@
 import asyncio
+import base64
+import binascii
 import json
 import logging
-import math
-import sqlite3
-from contextlib import closing, suppress
+import os
+import re
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import httpx
 
-from .config import LOOPBACK, origin
-from .core import APIError, compact_json, sha256, utc_now
-from .science_storage import ScientificRest
+from .core import APIError, compact_json, js_length, sha256, utc_now
+from .science_storage import MAX_JOBS, MAX_WORKSPACE_JOBS, ScientificJobs
 
-TABLE = "zntx_scientific_jobs"
-KIND = "molecule"
 LOGGER = logging.getLogger("scrapetx.jobs")
-MUTABLE = {"title", "status", "stage", "progress", "attempt", "lease_until", "result", "error"}
+ACTIVE = {"queued", "running"}
+RETRYABLE = {"failed", "cancelled"}
+JOB_ID = re.compile(r"[a-f0-9]{64}\Z")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+SOURCE_BYTES = 8 * 1024 * 1024
+PARSER_VERSION = "1.0.0"
 
 
 def lease_deadline():
     return (datetime.now(timezone.utc) + timedelta(seconds=145)).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
+def field(value, maximum, fallback=""):
+    if not isinstance(value, str) or js_length(value) > maximum or CONTROL.search(value):
+        raise APIError(400, "A scientific input field is invalid or exceeds its length limit.")
+    return value.strip() or fallback
+
+
+def new_job(owner, project, kind, title, inputs, digest):
+    return {"workspace_hash": owner, "project_id": project, "kind": kind, "title": title, "input": inputs,
+            "input_bytes": 0, "id": sha256(compact_json([PARSER_VERSION, kind, project, digest]))}
+
+
+def serial_job(row, detail=False):
+    record = {name: row[name] for name in ("id", "kind", "title", "status", "progress", "stage", "error", "attempt")}
+    record.update(projectId=row["project_id"], createdAt=row["created_at"], updatedAt=row["updated_at"],
+                  canRetry=row["attempt"] < 3 and row["status"] in RETRYABLE)
+    if not detail:
+        return record
+    kind, inputs = row["kind"], row["input"]
+    result = {key: value for key, value in (row["result"] or {}).items() if key not in {"assets", "svg"}}
+    if kind == "analysis" and result:
+        last = {item["studyId"]: item["decision"] for item in result["screeningHistory"]}
+        by_doc = {item["source"].get("documentId"): item["id"] for item in result["studies"]}
+        rejected = {item["id"] for item in result["measurements"] if item.get("verificationStatus") == "rejected"}
+        result["contradictions"] = [{**flag, "status": "superseded" if rejected.intersection(flag["readingIds"])
+                                     or any(last.get(by_doc.get(item.get("documentId"))) in {"exclude", "review"}
+                                            for item in flag["evidence"]) else "review"} for flag in result["contradictions"]]
+    record.update(result=result if row["result"] is not None else None, files=inputs.get("files", []),
+                  documentIds=inputs.get("documentIds", []), moleculeIds=inputs.get("moleculeIds", []),
+                  aiMode=inputs.get("aiMode", "off"), usage=row.get("usage_log") or [])
+    if kind == "analysis":
+        record.update(reportId=row["parent_id"], semanticMode=inputs["semanticMode"])
+    if kind == "figure":
+        record.update(reportId=row["parent_id"], figureMode=inputs["options"]["mode"], selection=inputs["selection"],
+                      sourceDocumentId=inputs["documentId"], revision=row["revision"])
+    return record
+
+
+def capacity(usage, owner, new_bytes, create):
+    own = [row for row in usage if row["workspace_hash"] == owner]
+    if create and (len(usage) >= MAX_JOBS or len(own) >= MAX_WORKSPACE_JOBS):
+        raise APIError(429, "The scientific jobs storage limit has been reached.")
+    if sum(row["status"] in ACTIVE for row in usage) >= 12 or sum(row["status"] in ACTIVE for row in own) >= 4:
+        raise APIError(429, "The scientific job queue is full. Let a current job finish before starting another.")
+    if new_bytes + sum(row["input_bytes"] for row in usage) > 256 * 1024 * 1024 or (
+            new_bytes + sum(row["input_bytes"] for row in own) > 64 * 1024 * 1024):
+        raise APIError(429, "The scientific original-file storage limit has been reached.")
+
+
+def source_bundle(path: Path, row, files):
+    """Keep hash-checked originals readable by the Express rollback path."""
+    manifest = row["input"].get("files")
+    if not isinstance(manifest, list) or not isinstance(files, list) or not 1 <= len(files) <= 8 or len(files) != len(manifest):
+        raise APIError(400, "Invalid scientific file manifest.")
+    verified = []
+    total = 0
+    for entry, source in zip(manifest, files, strict=True):
+        if (not isinstance(entry, dict) or not isinstance(source, dict) or entry.get("id") != source.get("id")
+                or entry.get("name") != source.get("name") or not isinstance(source.get("data"), str)):
+            raise APIError(400, "Invalid scientific file manifest.")
+        try:
+            content = base64.b64decode(source["data"], validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise APIError(400, "Invalid scientific file encoding.") from exc
+        total += len(content)
+        if total > SOURCE_BYTES or len(content) != entry.get("size") or sha256(content) != entry.get("sha256"):
+            raise APIError(400, "The original file bundle does not match its stored digest.")
+        verified.append({key: source[key] for key in ("id", "name", "data")})
+    if total != row["input_bytes"] or not JOB_ID.fullmatch(row["workspace_hash"]) or not JOB_ID.fullmatch(row["id"]):
+        raise APIError(400, "Invalid scientific file manifest.")
+    folder = path / "originals" / row["workspace_hash"]
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=folder, delete=False) as stream:
+            staged = Path(stream.name)
+            stream.write(compact_json(verified))
+            stream.flush()
+            os.fsync(stream.fileno())
+        staged.replace(folder / (row["id"] + ".json"))
+    finally:
+        if staged:
+            staged.unlink(missing_ok=True)
+
+
 class LostLease(Exception):
     pass
 
 
-class MoleculeJobs:
-    """Use the legacy job rows and revision compare-and-set protocol."""
-
-    def __init__(self, settings, client):
-        self.path = settings.scientific_directory / "jobs.sqlite"
-        self.rest = None
-        mode = settings.values.get("SCIENTIFIC_STORAGE") or "sqlite"
-        if mode == "supabase":
-            self.rest = ScientificRest.from_settings(settings, client)
-        elif mode != "sqlite":
-            raise ValueError("SCIENTIFIC_STORAGE must be sqlite or supabase.")
-
-    @staticmethod
-    def restore(row):
-        if row is None:
-            return None
-        result = dict(row)
-        for field in ("input", "result", "usage_log"):
-            if isinstance(result.get(field), str):
-                result[field] = json.loads(result[field])
-        return result
-
-    async def sql(self, query, args):
-        if not self.path.is_file():
-            return []
-
-        def run():
-            with closing(sqlite3.connect(self.path, timeout=3)) as connection, connection:
-                connection.row_factory = sqlite3.Row
-                return [self.restore(row) for row in connection.execute(query, args).fetchall()]
-        return await asyncio.to_thread(run)
-
-    async def scan(self, expired=False):
-        now = utc_now()
-        status = "running" if expired else "queued"
-        order = "lease_until" if expired else "created_at,id"
-        if self.rest:
-            filters = {"kind": "eq." + KIND, "status": "eq." + status, "order": order, "limit": 12}
-            if expired:
-                filters["lease_until"] = "lte." + now
-            return await self.rest.query(TABLE, params=filters)
-        where = " AND lease_until<=?" if expired else ""
-        return await self.sql("SELECT * FROM " + TABLE + " WHERE kind=? AND status=?" + where + " ORDER BY " + order + " LIMIT 12",
-                              (KIND, status, now) if expired else (KIND, status))
-
-    async def snapshot(self, row):
-        if self.rest:
-            values = await self.rest.query(TABLE, params={
-                "workspace_hash": "eq." + row["workspace_hash"], "id": "eq." + row["id"], "kind": "eq." + KIND, "limit": 1,
-            })
-        else:
-            values = await self.sql("SELECT * FROM " + TABLE + " WHERE workspace_hash=? AND id=? AND kind=?",
-                                    (row["workspace_hash"], row["id"], KIND))
-        return values[0] if values else None
-
-    async def patch(self, previous, delta):
-        if set(delta) - MUTABLE:
-            raise ValueError("Invalid scientific job update.")
-        update = {**delta, "revision": previous["revision"] + 1, "updated_at": utc_now()}
-        owner, job_id, revision = (previous[k] for k in ("workspace_hash", "id", "revision"))
-        if self.rest:
-            result = await self.rest.query(TABLE, "PATCH", {
-                "workspace_hash": "eq." + owner, "id": "eq." + job_id, "revision": "eq." + str(revision),
-                "kind": "eq." + KIND,
-            }, update)
-        else:
-            columns = ",".join(key + "=?" for key in update)
-            values = [compact_json(value).decode() if key == "result" and value is not None else value
-                      for key, value in update.items()]
-            result = await self.sql("UPDATE " + TABLE + " SET " + columns
-                                    + " WHERE workspace_hash=? AND id=? AND revision=? AND kind=? RETURNING *",
-                                    (*values, owner, job_id, revision, KIND))
-        return result[0] if result else None
-
-
-class MoleculeWorker:
-    def __init__(self, settings, client, compatibility_client):
-        self.jobs = MoleculeJobs(settings, client)
-        self.client = client
-        self.compatibility_client = compatibility_client
-        self.token = settings.values.get("SCIENTIFIC_SERVICE_TOKEN", "")
-        self.science = origin(settings.values.get("SCIENTIFIC_SERVICE_URL", ""),
-                              private_hosts=LOOPBACK | {"scientific-service"}, public_https=True)
-        self.legacy = settings.legacy_origin
-        self.internal = settings.token
-        if not (self.science and len(self.token) >= 32 and self.legacy and self.internal):
-            raise ValueError("Configure the private scientific service and compatibility service for the Python job worker.")
+class JobRunner:
+    def __init__(self, settings, store: ScientificJobs, execute, *, native, kind=None, concurrency=2, deadline=120):
+        self.jobs = store
+        self.directory = settings.scientific_directory
+        self.execute = execute
+        self.native = native
+        self.kind = kind
+        self.concurrency = concurrency
+        self.deadline = deadline
         self.active = {}
         self.polling = None
         self.stopping = False
+        self.changed = asyncio.Event()
+        self.admission = asyncio.Lock()
+        self.pending_admissions = 0
 
     def start(self):
         self.polling = asyncio.create_task(self.pump())
@@ -130,81 +145,173 @@ class MoleculeWorker:
         for task in remaining:
             task.cancel()
         await asyncio.gather(*remaining, return_exceptions=True)
+        async with self.admission:
+            pass
+
+    @asynccontextmanager
+    async def admit(self):
+        if self.pending_admissions >= 5:
+            raise APIError(429, "Scientific job admission is busy. Try again shortly.")
+        self.pending_admissions += 1
+        try:
+            async with self.admission:
+                yield
+        finally:
+            self.pending_admissions -= 1
+
+    async def owned(self, owner, job_id):
+        if not JOB_ID.fullmatch(job_id):
+            raise APIError(400, "Invalid scientific job identifier.")
+        row = await self.jobs.get(owner, job_id)
+        if row is None:
+            raise APIError(404, "This scientific job is unavailable in your workspace.")
+        return row
+
+    async def submit(self, row, files=None):
+        owner, job_id = row["workspace_hash"], row["id"]
+        async with self.admit():
+            existing = await self.jobs.get(owner, job_id)
+            if existing:
+                return existing, True
+            capacity(await self.jobs.usage(), owner, row["input_bytes"], True)
+            if files is not None:
+                await asyncio.to_thread(source_bundle, self.directory, row, files)
+            saved = await self.jobs.create(row)
+            self.changed.set()
+            if saved:
+                return saved, False
+            if duplicate := await self.jobs.get(owner, job_id):
+                return duplicate, True
+            raise APIError(503, "Unable to persist this scientific job. Retry the same request.")
+
+    async def cancel(self, owner, job_id):
+        for _ in range(5):
+            row = await self.owned(owner, job_id)
+            if row["status"] not in ACTIVE:
+                return row
+            saved = await self.jobs.patch(row, {"status": "cancelled", "stage": "Cancelled", "lease_until": None, "error": None})
+            if saved:
+                task = self.active.get((owner, job_id))
+                if task:
+                    task.cancel()
+                return saved
+        raise APIError(409, "This job changed. Refresh its status and retry.")
+
+    async def retry(self, owner, job_id, shared):
+        async with self.admit():
+            for _ in range(5):
+                row = await self.owned(owner, job_id)
+                inputs = row["input"]
+                consent = bool(inputs.get("aiMode") and inputs["aiMode"] != "off"
+                               or inputs.get("semanticMode") == "public-metadata"
+                               or (inputs.get("options") or {}).get("mode") == "interpret")
+                if consent and shared is not True:
+                    raise APIError(403, "Confirm the same AI sharing permission before retrying this report.")
+                if not self.native:
+                    raise APIError(503, "Start the scientific processing service before retrying this job.")
+                if row["status"] in ACTIVE:
+                    return row
+                if row["status"] not in RETRYABLE or row["attempt"] >= 3:
+                    raise APIError(409, "This scientific job cannot be retried.")
+                capacity(await self.jobs.usage(), owner, 0, False)
+                saved = await self.jobs.patch(row, {"status": "queued", "stage": "Waiting to retry", "progress": 0, "error": None})
+                if saved:
+                    self.changed.set()
+                    return saved
+        raise APIError(409, "This job changed. Refresh its status and retry.")
+
+    async def usage(self, owner, job_id, attempt, receipt):
+        for _ in range(5):
+            row = await self.owned(owner, job_id)
+            if row["attempt"] != attempt or row["status"] not in {"running", "cancelled", "failed"}:
+                return
+            entries = [*(row.get("usage_log") or []), {**receipt, "attempt": attempt}][-16:]
+            if saved := await self.jobs.patch(row, {"usage_log": entries}):
+                return saved
+        raise APIError(409, "This job changed. Refresh its status and retry.")
 
     async def pump(self):
-        ready = False
         database_unavailable = False
         while True:
+            self.changed.clear()
             try:
-                if not ready:
-                    legacy = await self.compatibility_client.get(self.legacy + "/api/health",
-                        headers={"X-Scrapetx-Internal": self.internal}, timeout=1.5)
-                    science = await self.client.get(self.science + "/v1/health",
-                        headers={"Authorization": "Bearer " + self.token}, timeout=1.5)
-                    ready = legacy.is_success and science.is_success
-                    if not ready:
-                        await asyncio.sleep(.75)
-                        continue
-                for row in await self.jobs.scan(expired=True):
+                for row in await self.jobs.scan(expired=True, kind=self.kind):
                     identity = (row["workspace_hash"], row["id"])
                     if identity not in self.active:
                         await self.jobs.patch(row, {"status": "failed", "stage": "Interrupted", "lease_until": None,
                                                     "error": "A prior attempt stopped before it finished. Retry this job."})
-                if not self.active:
-                    for row in await self.jobs.scan():
-                        if self.active:
+                if len(self.active) < self.concurrency:
+                    for row in await self.jobs.scan(kind=self.kind):
+                        if len(self.active) >= self.concurrency:
                             break
                         identity = (row["workspace_hash"], row["id"])
-                        if identity in self.active or row["attempt"] >= 3:
+                        if identity in self.active:
                             continue
                         claimed = await self.jobs.patch(row, {"status": "running", "stage": "Preparing inputs", "progress": 5,
                                                              "attempt": row["attempt"] + 1, "lease_until": lease_deadline()})
                         if claimed:
                             task = asyncio.create_task(self.run(claimed))
                             self.active[identity] = task
-                            task.add_done_callback(lambda _task, key=identity: self.active.pop(key, None))
+                            task.add_done_callback(lambda _task, key=identity: self.finished(key))
                 database_unavailable = False
-            except httpx.HTTPError:
-                await asyncio.sleep(.75)
-                continue
             except (APIError, sqlite3.Error, OSError):
                 if not database_unavailable:
                     LOGGER.warning("scientific_job_storage_unavailable")
                     database_unavailable = True
-            await asyncio.sleep(.75 if self.jobs.rest else .25)
+            # Submissions and completed tasks wake this loop. Timed polls recover jobs from an older process.
+            with suppress(TimeoutError):
+                async with asyncio.timeout(2 if self.jobs.rest else .75):
+                    await self.changed.wait()
+
+    def finished(self, key):
+        self.active.pop(key, None)
+        self.changed.set()
 
     async def run(self, claim):
         current = claim
+        owner, job_id, attempt = (claim[key] for key in ("workspace_hash", "id", "attempt"))
 
         async def change(delta):
             nonlocal current
-            updated = await self.jobs.patch(current, delta)
-            if updated is None:
-                raise LostLease
-            current = updated
+            for _ in range(5):
+                updated = await self.jobs.patch(current, delta)
+                if updated is not None:
+                    current = updated
+                    return
+                latest = await self.jobs.get(owner, job_id)
+                if not latest or latest["status"] != "running" or latest["attempt"] != attempt:
+                    break
+                current = latest
+            raise LostLease
 
         async def progress(value, stage):
             await change({"progress": value, "stage": stage})
 
+        async def usage(receipt):
+            nonlocal current
+            next_row = await self.usage(owner, job_id, attempt, receipt)
+            if next_row and next_row["status"] == "running":
+                current = next_row
+
         async def monitor():
             while True:
                 await asyncio.sleep(.8 if self.jobs.rest else .25)
-                row = await self.jobs.snapshot(claim)
-                if not row or row["status"] != "running" or row["attempt"] != claim["attempt"]:
+                row = await self.jobs.get(owner, job_id, progress_only=True)
+                if not row or row["status"] != "running" or row["attempt"] != attempt:
                     return
 
-        run = asyncio.create_task(self.calculate(claim, progress))
+        run = asyncio.create_task(self.execute(claim, progress, usage))
         watch = asyncio.create_task(monitor())
         error = None
         try:
-            async with asyncio.timeout(120):
+            async with asyncio.timeout(self.deadline):
                 done, _ = await asyncio.wait({run, watch}, return_when=asyncio.FIRST_COMPLETED)
                 if watch in done:
                     watch.result()
                     return
                 result = run.result()
                 await change({"status": "completed", "stage": "Complete", "progress": 100, "lease_until": None,
-                              "title": result["title"], "result": result})
+                              "title": result.get("title") or claim["title"], "result": result})
         except LostLease:
             return
         except TimeoutError:
@@ -215,7 +322,7 @@ class MoleculeWorker:
         except (APIError, httpx.HTTPError) as exc:
             error = str(exc) if isinstance(exc, APIError) else "The private scientific service is unavailable. Check that it is running."
         except Exception as exc:
-            LOGGER.warning("molecule_job_failed %s", type(exc).__name__)
+            LOGGER.warning("scientific_job_failed %s", type(exc).__name__)
             error = "Scientific processing could not finish. Retry the job."
         finally:
             for task in (run, watch):
@@ -225,50 +332,3 @@ class MoleculeWorker:
             if error:
                 with suppress(LostLease, APIError, sqlite3.Error, OSError):
                     await change({"status": "failed", "stage": "Needs attention", "lease_until": None, "error": error[:300]})
-
-    async def resolve(self, data):
-        response = await self.compatibility_client.get(
-            self.legacy + "/api/biomedical/drugs", headers={"X-Scrapetx-Internal": self.internal},
-            params={"q": data["query"]}, timeout=30, follow_redirects=False,
-        )
-        result = response.json() if response.is_success else {}
-        match = next((candidate for candidate in result.get("results", []) if str(candidate.get("cid")) == data["cid"]), {})
-        if not match.get("smiles"):
-            raise APIError(404, "This compound no longer returns a matching source structure. Choose it again from the lookup.")
-        chembl = match.get("chemblId") or ""
-        source = {"provider": "PubChem", "identity": "CID " + data["cid"],
-                  "url": "https://pubchem.ncbi.nlm.nih.gov/compound/" + data["cid"], "inchiKey": match.get("inchiKey"),
-                  "retrievedAt": result.get("retrievedAt"), "notation": "Isomeric SMILES" if match.get("isomericSmiles") else "Connectivity SMILES",
-                  "chemblId": chembl if chembl.upper().startswith("CHEMBL") and chembl[6:].isdigit() else None}
-        return match.get("isomericSmiles") or match["smiles"], match.get("name") or data.get("label"), source
-
-    async def calculate(self, job, progress):
-        data = job["input"]
-        smiles, label = data.get("smiles"), data.get("label")
-        source = {"provider": "Supplied structure", "url": "", "identity": "SMILES SHA-256"}
-        if data.get("cid"):
-            await progress(24, "Resolving the compound record")
-            smiles, label, source = await self.resolve(data)
-        await progress(55, "Validating and calculating descriptors")
-        timeout = httpx.Timeout(53, connect=4)
-        async with self.client.stream("POST", self.science + "/v1/molecule", headers={"Authorization": "Bearer " + self.token},
-                                      json={"smiles": smiles, "details": False}, timeout=timeout, follow_redirects=False) as response:
-            body = bytearray()
-            limit = 4 * 1024 * 1024 if response.is_success else 16_384
-            async for chunk in response.aiter_bytes():
-                if len(body) + len(chunk) > limit:
-                    raise APIError(502, "The scientific parser exceeded its response limit.")
-                body.extend(chunk)
-            output = json.loads(body)
-            if not response.is_success:
-                detail = output.get("detail") if isinstance(output, dict) else None
-                message = detail if isinstance(detail, str) and response.status_code != 401 else "The private scientific service rejected the request."
-                raise APIError(response.status_code, message.replace(self.token, "[redacted]")[:300])
-        properties, drawing = output.get("properties"), output.get("svg")
-        if (not isinstance(properties, list) or any(not isinstance(item, dict) or type(item.get("value")) not in {int, float}
-                or not math.isfinite(item["value"]) for item in properties)
-                or not isinstance(drawing, str) or "<svg" not in drawing or len(drawing.encode()) > 250_000):
-            raise APIError(502, "The structure result was incomplete.")
-        evidence = {**source, "smiles": smiles, "digest": sha256(smiles)}
-        return {**output, "title": (label or "").strip() or "Molecular calculation", "source": evidence, "dataKind": "calculated",
-                "properties": [{**item, "dataKind": "calculated", "evidence": evidence} for item in properties], "figureId": "structure"}

@@ -11,8 +11,8 @@ from .core import APIError, PublicBoundary, configure_logging
 from .evidence import evidence_api
 from .europe_pmc import EuropePMC, europe_api
 from .intelligence import planning_api
-from .jobs import MoleculeWorker
 from .ranking import HybridRanker, rank_api
+from .science_api import ScienceAPI
 from .workspace import PostgrestWorkspace, WorkspaceStore, workspace_api
 
 PROVIDERS = ["Crossref", "Europe PMC", "PubMed", "PubChem", "ChEMBL", "ClinicalTrials.gov", "openFDA"]
@@ -59,14 +59,17 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             app.state.ai = AIProvider(settings.values, services)
             app.state.ranks = HybridRanker(settings, services, app.state.ai)
             app.state.europe = EuropePMC(services)
-            worker = MoleculeWorker(settings, services, private) if settings.values.get("SCRAPETX_PYTHON_MOLECULES") == "1" else None
-            if worker:
-                worker.start()
+            native_science = settings.values.get("SCRAPETX_PYTHON_SCIENCE") == "1"
+            own_jobs = native_science or settings.values.get("SCRAPETX_PYTHON_MOLECULES") == "1"
+            science = ScienceAPI(settings, services, private, app.state.ai) if own_jobs else None
+            app.state.science = science if native_science else None
+            if science and science.base:
+                science.runner.start()
             try:
                 yield
             finally:
-                if worker:
-                    await worker.close()
+                if science:
+                    await science.runner.close()
 
     app = FastAPI(title="scrapeTx", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False)
     app.add_middleware(PublicBoundary, settings=settings)
@@ -95,6 +98,18 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
     async def europe(request: Request):
         return await europe_api(request, settings.token)
 
+    @app.post("/internal/v1/scientific/submit")
+    async def submit_scientific(request: Request):
+        if not request.app.state.science:
+            raise APIError(404, "API endpoint not found.")
+        return await request.app.state.science.submit_prepared(request)
+
+    @app.post("/internal/v1/scientific/usage")
+    async def scientific_usage(request: Request):
+        if not request.app.state.science:
+            raise APIError(404, "API endpoint not found.")
+        return await request.app.state.science.store_usage(request)
+
     @app.post("/api/scientific/intelligence/plan")
     async def plan(request: Request):
         return await planning_api(request)
@@ -110,8 +125,10 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
                     return JSONResponse({"storage": storage_name, "cloud": cloud, "projectUrl": supabase or None,
                                          "workspaceMode": "private browser workspace", "version": "0.3.0"})
             result = await workspace_api(request, request.app.state.workspaces)
+            if result is None and lower.startswith("api/scientific/") and request.app.state.science:
+                result = await request.app.state.science.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)
-        if lower == "internal" or lower.startswith("internal/"):
+        if lower in {"internal", "_private"} or lower.startswith(("internal/", "_private/")):
             raise APIError(404, "API endpoint not found.")
         return static_response(settings, request)
 

@@ -36,16 +36,18 @@ const app = express();
 app.disable("x-powered-by");
 if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
 const privateCompatibility = process.env.SCRAPETX_LEGACY_PRIVATE === "1";
+let authenticatePrivate;
 if (privateCompatibility) {
   const secret = process.env.SCRAPETX_INTERNAL_TOKEN || "";
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret)) throw Error("Configure the private compatibility credential.");
   const expected = Buffer.from(secret);
-  app.use("/api", (req, res, next) => {
+  authenticatePrivate = (req, res, next) => {
     const supplied = Buffer.from(req.get("X-Scrapetx-Internal") || "");
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
       return res.status(401).json({ error: "Private compatibility authentication required." });
     next();
-  });
+  };
+  app.use("/api", authenticatePrivate);
 }
 app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
@@ -132,6 +134,7 @@ const scientificRouter = createScientificRouter({
   lookupDrugs: biomedicalRouter.lookupDrugs,
 });
 app.use("/api/scientific", scientificRouter);
+if (authenticatePrivate) app.post("/_private/scientific/execute", authenticatePrivate, scientificRouter.runClaim);
 // Stop native calculations if this server exits or the development watcher restarts it.
 process.once("exit", () => { dockingRouter.close(); });
 let dockingShutdown = false;

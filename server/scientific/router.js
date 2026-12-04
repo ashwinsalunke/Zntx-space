@@ -6,6 +6,7 @@ import { isResearchProject } from "../../shared/project-workspace.js";
 import { SCIENCE_FILE_BYTES, SCIENCE_MAX_FILES, SCIENCE_UPLOAD_TYPE } from "../../shared/scientific-data.js";
 import { createScientificEmbedder, createScientificExtractor } from "../ai.js";
 import { getRecord, workspaceToken } from "../storage.js";
+import { pythonBridge } from "../python-bridge.js";
 import { createScientificClient, SCIENCE_PARSER_VERSION } from "./client.js";
 import { createScientificFiles, decodeScientificBytes, scientificBundle } from "./files.js";
 import { createScientificJobs, sha256 } from "./jobs.js";
@@ -145,28 +146,74 @@ export function createScientificRouter({
   const router = express.Router();
   const files = createScientificFiles(directory);
   const analyze = createIntelligenceEngine({ store, discover: findPapers, embedder, caches, rank: createPythonRanker(env) || undefined });
+  const delegate = env.SCRAPETX_PYTHON_SCIENCE === "1" && env.SCRAPETX_LEGACY_PRIVATE === "1" ? pythonBridge(env) : null;
   const pythonMolecules = env.SCRAPETX_PYTHON_MOLECULES === "1";
+  async function execute(row, context) {
+    if (row.kind === "report") return assemble(row, store, ai, context);
+    if (row.kind === "analysis") return analyze(row, context);
+    if (row.kind === "figure") {
+      const [report] = await reportInputs(store, row.workspace_hash, row.project_id, [row.parent_id], "report");
+      const doc = await documentForReport(report, row.input.documentId);
+      return processFigure({ job: row, doc, processor, files, ai, context });
+    }
+    if (row.kind === "molecule") return calculate(row, processor, lookupDrugs, context);
+    await context.progress(20, "Reading and validating the original files");
+    const input = await files.load(row);
+    await context.progress(41, "Extracting sections, tables and figures");
+    const parsed = await processor.extract(input, context.signal);
+    await context.progress(86, "Checking value and source locations");
+    return documentResult(row, parsed);
+  }
   const jobs = createScientificJobs({
-    store, enabled: processor.configured, pollMs, now, excludedKind: pythonMolecules ? "molecule" : "",
-    concurrency: pythonMolecules ? 1 : 2,
+    store, enabled: processor.configured && !delegate, pollMs, now, excludedKind: pythonMolecules ? "molecule" : "",
+    concurrency: pythonMolecules ? 1 : 2, execute,
     onFailure: () => console.warn("Scientific job storage is temporarily unavailable."),
-    async execute(row, context) {
-      if (row.kind === "report") return assemble(row, store, ai, context);
-      if (row.kind === "analysis") return analyze(row, context);
-      if (row.kind === "figure") {
-        const [report] = await reportInputs(store, row.workspace_hash, row.project_id, [row.parent_id], "report");
-        const doc = await documentForReport(report, row.input.documentId);
-        return processFigure({ job: row, doc, processor, files, ai, context });
-      }
-      if (row.kind === "molecule") return calculate(row, processor, lookupDrugs, context);
-      await context.progress(20, "Reading and validating the original files");
-      const input = await files.load(row);
-      await context.progress(41, "Extracting sections, tables and figures");
-      const parsed = await processor.extract(input, context.signal);
-      await context.progress(86, "Checking value and source locations");
-      return documentResult(row, parsed);
-    },
   });
+  async function submit(row, originals) {
+    if (!delegate || ["report", "molecule"].includes(row.kind)) {
+      if (delegate) throw scienceFailure("Use the scientific application endpoint to submit this job.", 503);
+      return jobs.submit(row, originals ? () => files.save(row, originals) : undefined);
+    }
+    const payload = { row, ...(originals ? { files: originals.map(({ id, name, data }) => ({ id, name, data })) } : {}) };
+    let response, result;
+    try {
+      response = await delegate("scientific/submit", payload, AbortSignal.timeout(35_000));
+      result = await response.json();
+    } catch { throw scienceFailure("Scientific job admission is temporarily unavailable. Retry the same request.", 503); }
+    if (!response.ok) throw scienceFailure(result.error, response.status);
+    return result;
+  }
+  router.runClaim = async (req, res) => {
+    if (!delegate) return res.status(404).json({ error: "API endpoint not found." });
+    const claim = req.body;
+    if (!JOB_ID.test(claim?.workspace_hash || "") || !JOB_ID.test(claim?.id || "")) return res.sendStatus(400);
+    const row = await store.get(claim.workspace_hash, claim.id);
+    if (row?.status !== "running" || row?.attempt !== claim.attempt || row?.revision !== claim.revision
+        || !["document", "analysis", "figure"].includes(row.kind)) return res.sendStatus(409);
+    const controller = new AbortController();
+    res.once("close", () => { if (!res.writableFinished) controller.abort(); });
+    res.set({ "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    res.flushHeaders();
+    const write = packet => new Promise((resolve, reject) => {
+      controller.signal.throwIfAborted();
+      res.write(JSON.stringify(packet) + "\n", error => error ? reject(error) : resolve());
+    });
+    try {
+      const result = await execute(row, {
+        signal: controller.signal,
+        progress: (progress, stage) => write({ type: "progress", progress, stage }),
+        recordUsage: async receipt => {
+          const saved = await delegate("scientific/usage", { owner: row.workspace_hash, id: row.id, attempt: row.attempt, receipt }, AbortSignal.timeout(5000));
+          await saved.body?.cancel();
+          if (!saved.ok) throw scienceFailure("Could not record scientific provider usage. Retry the job.", 503);
+        },
+      });
+      if (!controller.signal.aborted) res.end(JSON.stringify({ type: "result", result }) + "\n");
+    } catch (error) {
+      if (!controller.signal.aborted) res.end(JSON.stringify({ type: "error", message: error.status
+        ? String(error.message).slice(0, 300) : "Scientific processing could not finish. Retry the job." }) + "\n");
+    }
+  };
   router.close = async () => {
     try { await jobs.close(); } finally { caches.close(); }
   };
@@ -244,7 +291,7 @@ export function createScientificRouter({
       file.sha256, file.mediaType, bundle.manifest.length > 1 ? file.name : "",
     ]);
     const row = jobRow(req.science, "document", primary.name, { files: bundle.manifest, pmcid }, ["figure-metadata-1", pmcid, digest], bundle.size);
-    sendJob(res, await jobs.submit(row, () => files.save(row, bundle.files)));
+    sendJob(res, await submit(row, bundle.files));
   });
 
   router.post("/molecules", express.json({ limit: "16kb" }), async (req, res) => {
@@ -258,7 +305,7 @@ export function createScientificRouter({
     const label = field(req.body?.label, 160, cid ? "PubChem CID " + cid : "Molecular calculation");
     const input = { smiles, label, cid, query };
     const row = jobRow(req.science, "molecule", label, input, [smiles, cid, query]);
-    sendJob(res, await jobs.submit(row));
+    sendJob(res, await submit(row));
   });
 
   router.post("/reports", express.json({ limit: "16kb" }), async (req, res) => {
@@ -280,7 +327,7 @@ export function createScientificRouter({
     const consent = aiMode === "off" ? null : { provider: "google", scope: aiMode, at: new Date().toISOString() };
     const row = jobRow(req.science, "report", title, { documentIds, moleculeIds, aiMode, aiSignature, consent },
       [documentIds, moleculeIds, aiMode, aiSignature]);
-    sendJob(res, await jobs.submit(row));
+    sendJob(res, await submit(row));
   });
 
   const intelligenceJson = express.json({ limit: "16kb", inflate: false });
@@ -325,7 +372,7 @@ export function createScientificRouter({
     const title = "Research intelligence · " + plan.question.slice(0, 200);
     const row = jobRow(req.science, "analysis", title, { plan, semanticMode, consent, embeddingSignature, revisions },
       [report.id, revisions, plan, semanticMode, embeddingSignature, fresh]);
-    sendJob(res, await jobs.submit({ ...row, parent_id: report.id }));
+    sendJob(res, await submit({ ...row, parent_id: report.id }));
   });
 
   async function reviewAnalysis(req, res, change) {
@@ -406,7 +453,7 @@ export function createScientificRouter({
     const consent = options.mode === "interpret" ? { provider: "google", signature: ai.signature, at: new Date().toISOString() } : null;
     const job = jobRow(req.science, "figure", "Scientific figure",
       { documentId: doc.id, selection, options, consent }, ["vision-1", report.id, doc.id, selection, options, consent?.signature, fresh]);
-    sendJob(res, await jobs.submit({ ...job, parent_id: report.id }));
+    sendJob(res, await submit({ ...job, parent_id: report.id }));
   });
 
   async function editableFigure(req) {

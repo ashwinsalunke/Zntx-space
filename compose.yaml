@@ -11,6 +11,7 @@ services:
       SCRAPETX_INTERNAL_TOKEN: "${SCRAPETX_INTERNAL_TOKEN:?Set a private backend token}"
       SCRAPETX_LEGACY_URL: http://legacy:5181
       SCRAPETX_PYTHON_MOLECULES: "1"
+      SCRAPETX_PYTHON_SCIENCE: "${SCRAPETX_PYTHON_SCIENCE:-1}"
       SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private science token}"
       SCIENTIFIC_SERVICE_URL: http://scientific-service:8787
     ports:
@@ -31,6 +32,7 @@ services:
       SCRAPETX_LEGACY_PRIVATE: "1"
       SCRAPETX_PYTHON_URL: http://backend:5180
       SCRAPETX_PYTHON_MOLECULES: "1"
+      SCRAPETX_PYTHON_SCIENCE: "${SCRAPETX_PYTHON_SCIENCE:-1}"
       SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private science token}"
       SCIENTIFIC_SERVICE_URL: http://scientific-service:8787
     healthcheck:

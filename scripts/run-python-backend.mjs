@@ -67,6 +67,7 @@ try {
   }
 
   env.SCRAPETX_PYTHON_MOLECULES ||= env.SCIENTIFIC_SERVICE_URL && /^[A-Za-z0-9_-]{32,128}$/.test(env.SCIENTIFIC_SERVICE_TOKEN || "") ? "1" : "0";
+  env.SCRAPETX_PYTHON_SCIENCE ||= "1";
   track(startPythonApi({ root, cwd: root, host, port, env, output: "inherit" }), "FastAPI");
   let ready = false;
   const deadline = Date.now() + 12000;

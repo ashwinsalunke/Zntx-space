@@ -16,13 +16,74 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from starlette.responses import Response
 
 from .config import LOOPBACK
-from .core import APIError, compact_json, request_json, sha256, utc_now, while_connected
+from .core import APIError, compact_json, js_length, request_json, sha256, utc_now, while_connected
 
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}\Z")
 COMPATIBLE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\Z")
 GOOGLE = "https://generativelanguage.googleapis.com/v1beta/models/"
 RESPONSE_BYTES = 1024 * 1024
 LOGGER = logging.getLogger("scrapetx.ai")
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def plain(text):
+    return CONTROL.sub("", text).strip()
+
+
+def provider_request(config, system, user, schema=None, *, images=(), max_tokens=8192):
+    if config.adapter == "google":
+        generation = {"candidateCount": 1, "maxOutputTokens": max_tokens}
+        if schema:
+            generation.update(responseMimeType="application/json", responseJsonSchema=schema)
+        return {"systemInstruction": {"parts": [{"text": system}]},
+                "contents": [{"role": "user", "parts": [{"text": user}, *images]}], "generationConfig": generation}
+    return {"model": config.model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "stream": False, **({"response_format": {"type": "json_object"}} if schema else {})}
+
+
+def provider_payload(response):
+    failure = response.headers.get("x-scrapetx-failure")
+    if failure == "timeout":
+        raise APIError(504, "ScrapeTx AI timed out. Try a shorter request or retry later.", "AI_TIMEOUT")
+    if failure == "unavailable":
+        raise APIError(502, "ScrapeTx AI cannot connect. Check the private server configuration and upstream availability.", "AI_PROVIDER_UNAVAILABLE")
+    if failure in {"oversized", "invalid"}:
+        text = ("ScrapeTx AI received a response that exceeded the allowed size." if failure == "oversized"
+                else "ScrapeTx AI received an invalid response. Please try again.")
+        raise APIError(502, text, "INVALID_AI_OUTPUT")
+    status = response.status_code
+    if 200 <= status < 300:
+        return json.loads(response.body)
+    if status == 503:
+        raise APIError(503, "ScrapeTx AI is temporarily unavailable because its upstream service is at capacity. Please try again shortly.", "AI_CAPACITY_UNAVAILABLE")
+    message = {401: "ScrapeTx AI could not authenticate. Check the private server credentials.",
+               403: "ScrapeTx AI could not authenticate. Check the private server credentials.",
+               429: "ScrapeTx AI's upstream rate limit or quota was reached. Please retry later or check the provider account."}
+    raise APIError(429 if status == 429 else 502, message.get(status,
+        "ScrapeTx AI could not complete the request. Please retry or check the private server configuration."), "AI_PROVIDER_ERROR")
+
+
+def provider_text(config, data):
+    data = data if isinstance(data, dict) else {}
+    google = config.adapter == "google"
+    choices = data.get("candidates" if google else "choices")
+    chosen = choices[0] if isinstance(choices, list) and choices and isinstance(choices[0], dict) else {}
+    finish = chosen.get("finishReason" if google else "finish_reason")
+    if finish == ("MAX_TOKENS" if google else "length"):
+        raise APIError(502, "ScrapeTx AI's response was cut off. Try a shorter request or fewer papers.", "AI_OUTPUT_TRUNCATED")
+    if google:
+        feedback = data.get("promptFeedback")
+        if (isinstance(feedback, dict) and feedback.get("blockReason")) or finish and finish != "STOP":
+            raise APIError(502, "ScrapeTx AI could not answer this request. Try rephrasing it or supplying different evidence.", "AI_CONTENT_BLOCKED")
+        parts = (chosen.get("content") or {}).get("parts") if isinstance(chosen.get("content"), dict) else []
+        content = "\n".join(part["text"] for part in parts if isinstance(part, dict) and not part.get("thought")
+                            and isinstance(part.get("text"), str)) if isinstance(parts, list) else ""
+    else:
+        message = chosen.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+    if not isinstance(content, str) or not content.strip() or js_length(content) > 80000:
+        raise APIError(502, "ScrapeTx AI received an empty or invalid response.", "INVALID_AI_OUTPUT")
+    return plain(content.replace(config.api_key, "[redacted]") if config.api_key else content)
 
 
 @dataclass(frozen=True)

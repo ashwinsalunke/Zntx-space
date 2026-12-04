@@ -86,7 +86,7 @@ try {
       HOST: "127.0.0.1", PORT: String(apiPort), NODE_ENV: "production",
       SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
       ...(usePythonApi ? { SCRAPETX_LEGACY_PRIVATE: "1", SCRAPETX_INTERNAL_TOKEN: credential,
-        SCRAPETX_PYTHON_URL: "http://127.0.0.1:" + gatewayPort, SCRAPETX_PYTHON_MOLECULES: "1" } : {}),
+        SCRAPETX_PYTHON_URL: "http://127.0.0.1:" + gatewayPort, SCRAPETX_PYTHON_MOLECULES: "1", SCRAPETX_PYTHON_SCIENCE: "1" } : {}),
       ...cloud,
     });
   }
@@ -94,7 +94,7 @@ try {
     const child = startPythonApi({ root, cwd: staging, port: gatewayPort, output: ["ignore", "ignore", "pipe"], env: {
       PATH: process.env.PATH, NODE_ENV: "production", SCRAPETX_LEGACY_URL: "http://127.0.0.1:" + apiPort,
       SCRAPETX_INTERNAL_TOKEN: credential, SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
-      SCRAPETX_PYTHON_MOLECULES: "1", ...cloud,
+      SCRAPETX_PYTHON_MOLECULES: "1", SCRAPETX_PYTHON_SCIENCE: "1", ...cloud,
     } });
     child.stderr.on("data", chunk => { errors = (errors + chunk).slice(-2000); });
     child.on("error", failure => { errors = failure.code || failure.name; });
