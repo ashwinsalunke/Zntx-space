@@ -29,11 +29,24 @@ import { createLibrarySyncRouter } from "./library-sync.js";
 import { createDockingRouter } from "./docking.js";
 import { createProjectWriter } from "./project-context.js";
 import { createScientificRouter } from "./scientific/router.js";
+import { timingSafeEqual } from "node:crypto";
 const writeProjectRecord = createProjectWriter({ getRecord, putRecord });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = express();
 app.disable("x-powered-by");
 if (process.env.TRUST_PROXY === "1") app.set("trust proxy", 1);
+const privateCompatibility = process.env.SCRAPETX_LEGACY_PRIVATE === "1";
+if (privateCompatibility) {
+  const secret = process.env.SCRAPETX_INTERNAL_TOKEN || "";
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(secret)) throw Error("Configure the private compatibility credential.");
+  const expected = Buffer.from(secret);
+  app.use("/api", (req, res, next) => {
+    const supplied = Buffer.from(req.get("X-Scrapetx-Internal") || "");
+    if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected))
+      return res.status(401).json({ error: "Private compatibility authentication required." });
+    next();
+  });
+}
 app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
   res.set({
@@ -45,6 +58,8 @@ app.use((req, res, next) => {
 });
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
+  // The authenticated gateway has already checked the browser origin.
+  if (privateCompatibility) return next();
   const origin = req.get("origin");
   const sameOrigin =
     process.env.APP_ORIGIN || `${req.protocol}://${req.get("host")}`;
@@ -60,6 +75,7 @@ app.use("/api", (req, res, next) => {
 // Bound anonymous public traffic. Keys/models are never exposed to clients.
 const rates = new Map();
 app.use("/api", (req, res, next) => {
+  if (privateCompatibility) return next();
   const paid = /^\/ai\/(?:generate|evidence)\/?$/i.test(req.path);
   const scientificReport = req.method === "POST" && /^\/scientific\/(?:reports|jobs\/[a-f0-9]{64}\/(?:figures|intelligence|retry))\/?$/.test(req.path);
   const key = (req.ip || "local") + (paid ? ":ai-generate" : scientificReport ? ":scientific-reports" : ":research");

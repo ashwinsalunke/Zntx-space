@@ -8,6 +8,7 @@ import { SCIENTIFIC_AI_SCHEMA } from "./scientific/report.js";
 import { FIGURE_LAYOUT_SCHEMA } from "../shared/scientific-vision.js";
 import { createHash } from "node:crypto";
 import { providerUsage } from "./scientific/usage.js";
+import { pythonBridge } from "./python-bridge.js";
 
 export const AI_ASSISTANT_NAME = "ScrapeTx AI";
 // Keep deployment details in the server configuration. The public contract uses
@@ -50,6 +51,34 @@ const plain = (value) =>
 const nativeModelPattern = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/;
 const nativeEndpoint = (model) =>
   `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+
+function providerTransport(env) {
+  const bridge = pythonBridge(env);
+  if (!bridge) return globalThis.fetch;
+  async function call(operation, options) {
+    const response = await bridge("ai", { operation, payload: JSON.parse(options.body) }, options.signal);
+    const failure = response.headers.get("x-scrapetx-failure");
+    if (failure === "timeout") throw new DOMException("Provider timeout", "TimeoutError");
+    if (failure === "unavailable") throw Error("Provider unavailable");
+    if (failure === "oversized")
+      throw new AiError(502, "INVALID_AI_OUTPUT", "ScrapeTx AI received a response that exceeded the allowed size.");
+    if (failure === "invalid")
+      throw new AiError(502, "INVALID_AI_OUTPUT", "ScrapeTx AI received an invalid response. Please try again.");
+    return response;
+  }
+  function fetchProvider(endpoint, options) {
+    const config = aiConfig(env);
+    const embedding = (env.SCIENTIFIC_EMBEDDING_MODEL || "gemini-embedding-001").trim().replace(/^models\//, "");
+    if (endpoint === config.endpoint) return call("generate", options);
+    if (config.adapter === "google" && config.fallbackModel && endpoint === nativeEndpoint(config.fallbackModel))
+      return call("alternate", options);
+    if (config.adapter === "google" && endpoint === "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(embedding) + ":batchEmbedContents")
+      return call("embedding", options);
+    throw Error("Unknown private AI operation.");
+  }
+  fetchProvider.capacity = options => call("capacity", options);
+  return fetchProvider;
+}
 
 class AiError extends Error {
   constructor(status, code, message) {
@@ -554,7 +583,7 @@ async function successfulProviderPayload(response) {
 
 // Only the scientific job runner calls this adapter. The ordinary AI endpoint
 // never accepts images or a client-specified schema.
-export function createScientificExtractor({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 45_000 } = {}) {
+export function createScientificExtractor({ env = process.env, fetchImpl = providerTransport(env), timeoutMs = 45_000 } = {}) {
   const config = aiConfig(env);
   const configured = config.configured && config.adapter === "google";
   const signature = createHash("sha256").update("science-extraction-v1:" + config.model).digest("hex");
@@ -627,7 +656,7 @@ export function createScientificExtractor({ env = process.env, fetchImpl = globa
 
 export const SCIENCE_VECTOR_SIZE = 768;
 
-export function createScientificEmbedder({ env = process.env, fetchImpl = globalThis.fetch, timeoutMs = 18_000 } = {}) {
+export function createScientificEmbedder({ env = process.env, fetchImpl = providerTransport(env), timeoutMs = 18_000 } = {}) {
   const config = aiConfig(env);
   const model = (env.SCIENTIFIC_EMBEDDING_MODEL || "gemini-embedding-001").trim().replace(/^models\//, "");
   const configured = config.configured && config.adapter === "google" && nativeModelPattern.test(model);
@@ -735,7 +764,7 @@ function validatedResearchResponse(config, payload, input) {
 
 export function createAiRouter({
   env = process.env,
-  fetchImpl = globalThis.fetch,
+  fetchImpl = providerTransport(env),
   timeoutMs = 60000,
   maxConcurrent = 3,
   retryDelayMs = 600,
@@ -835,10 +864,11 @@ export function createAiRouter({
         signal,
         body: JSON.stringify(request.body),
       };
-      let response = await fetchImpl(config.endpoint, options);
-      let attempts = 1;
-      let usedAlternate = false;
-      if (response.status === 503) {
+      const bridge = fetchImpl.capacity;
+      let response = await (bridge ? bridge(options) : fetchImpl(config.endpoint, options));
+      let attempts = bridge ? Math.min(3, Math.max(1, Number(response.headers.get("x-scrapetx-attempts")) || 1)) : 1;
+      let usedAlternate = Boolean(bridge && response.headers.get("x-scrapetx-alternate") === "1");
+      if (!bridge && response.status === 503) {
         // One retry for temporary upstream capacity only. It shares the
         // original timeout and concurrency slot, never retries quota/auth.
         await response.body?.cancel();
@@ -847,6 +877,7 @@ export function createAiRouter({
         attempts++;
       }
       if (
+        !bridge &&
         response.status === 503 &&
         config.adapter === "google" &&
         config.fallbackModel

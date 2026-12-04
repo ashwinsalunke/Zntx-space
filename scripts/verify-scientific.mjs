@@ -11,13 +11,14 @@ import { fileURLToPath } from "node:url";
 import { measurementGroups, SCIENCE_UPLOAD_TYPE, scientificMeasurementCsv } from "../shared/scientific-data.js";
 import { createScientificStore } from "../server/scientific/store.js";
 import { createIntelligenceVectors } from "../server/scientific/intelligence/vectors.js";
+import { internalCredential, stagePythonApi, startPythonApi, usePythonApi } from "./python-backend-runtime.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const staging = await mkdtemp(join(tmpdir(), "scrapetx-scientific-"));
 const serviceToken = randomBytes(32).toString("hex");
 const workspace = randomBytes(32).toString("hex");
 const projectId = randomUUID();
-let apiProcess, scientificProcess;
+let apiProcess, scientificProcess, gatewayProcess;
 let errors = "";
 const stageDirectory = process.env.SCIENTIFIC_STAGING_DIR;
 
@@ -73,6 +74,8 @@ try {
   await symlink(join(root, "node_modules"), join(staging, "node_modules"), "dir");
   const sciencePort = await freePort();
   const apiPort = await freePort();
+  const gatewayPort = usePythonApi ? await freePort() : apiPort;
+  const credential = internalCredential();
   const scientificDirectory = join(root, "scientific-service");
   const python = process.env.SCIENTIFIC_PYTHON ? resolve(process.env.SCIENTIFIC_PYTHON) : join(scientificDirectory, ".venv", "bin", "python");
   scientificProcess = launch(python, ["-m", "uvicorn", "scrapetx_science.app:app", "--host", "127.0.0.1", "--port", String(sciencePort), "--no-access-log"],
@@ -82,10 +85,22 @@ try {
     return launch(process.execPath, ["server/index.js"], staging, {
       HOST: "127.0.0.1", PORT: String(apiPort), NODE_ENV: "production",
       SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
+      ...(usePythonApi ? { SCRAPETX_LEGACY_PRIVATE: "1", SCRAPETX_INTERNAL_TOKEN: credential,
+        SCRAPETX_PYTHON_URL: "http://127.0.0.1:" + gatewayPort, SCRAPETX_PYTHON_MOLECULES: "1" } : {}),
       ...cloud,
     });
   }
-  const origin = "http://127.0.0.1:" + apiPort;
+  if (usePythonApi) {
+    await stagePythonApi(root, staging);
+    gatewayProcess = startPythonApi({ root, cwd: staging, port: gatewayPort, output: ["ignore", "ignore", "pipe"], env: {
+      PATH: process.env.PATH, NODE_ENV: "production", SCRAPETX_LEGACY_URL: "http://127.0.0.1:" + apiPort,
+      SCRAPETX_INTERNAL_TOKEN: credential, SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
+      SCRAPETX_PYTHON_MOLECULES: "1", ...cloud,
+    } });
+    gatewayProcess.stderr.on("data", chunk => { errors = (errors + chunk).slice(-2000); });
+    gatewayProcess.on("error", failure => { errors = failure.code || failure.name; });
+  }
+  const origin = "http://127.0.0.1:" + gatewayPort;
   const call = async (method, path, body, extra = {}) => {
     const response = await fetch(origin + path, {
       method, headers: {
@@ -252,12 +267,12 @@ try {
   assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
   assert.match(await svg.text(), /<svg/);
   assert.equal((await fetch(origin + "/api/scientific/jobs/" + document.id, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
-  console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
+  console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + ", " + (usePythonApi ? "Python ingress" : "Express ingress") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
   console.log("PASS: report-linked analysis, source-backed measurements, screening decision persistence and reopening.");
   console.log("PASS: source-linked figure jobs, RDKit structure review, report attachment, and separate graph estimates.");
   if (cloud) console.log("PASS: browser-role denial, workspace-scoped cancellation, stale-write rejection and PostgreSQL lease recovery with a retry.");
   if (cloud) console.log("PASS: pgvector write, cache read, cosine RPC and project scope through PostgREST.");
 } finally {
-  await Promise.all([stop(apiProcess), stop(scientificProcess)]);
+  await Promise.all([stop(gatewayProcess), stop(apiProcess), stop(scientificProcess)]);
   await rm(staging, { recursive: true, force: true });
 }

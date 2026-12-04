@@ -5,6 +5,7 @@ import { SCIENCE_VECTOR_SIZE } from "../../ai.js";
 import { sha256 } from "../jobs.js";
 import { createScienceRest } from "../store.js";
 import { scientificTerms } from "./plan.js";
+import { pythonBridge } from "../../python-bridge.js";
 
 const ttl = 30 * 24 * 60 * 60 * 1000;
 const conceptSignature = sha256("science-local-concepts-v1:768");
@@ -169,6 +170,27 @@ function vectorScores(data) {
   const embedding = data.values.get(query.key);
   if (!embedding) return new Map();
   return new Map(docs.filter(item => data.values.has(item.key)).map(item => [item.id, cosine(embedding, data.values.get(item.key))]));
+}
+
+export function createPythonRanker(env) {
+  const bridge = pythonBridge(env);
+  if (!bridge) return null;
+  return async (query, studies, { embedder, external, scope, signal, recordUsage }) => {
+    const items = studies.map(study => ({
+      id: study.id, title: study.source.title,
+      text: [study.abstract, ...study.passages.map(passage => passage.quote)].filter(Boolean).join("\n").slice(0, 8000),
+      publicText: study.publicText || "",
+    }));
+    const response = await bridge("rank", { query, studies: items, ...scope, external,
+      embeddingSignature: external ? embedder.signature : null,
+    }, signal);
+    const data = await response.json();
+    if (!response.ok || !Array.isArray(data?.receipts) || !data?.usage
+        || items.some(item => !Number.isFinite(data.ranks?.[item.id]?.fused)))
+      throw Object.assign(new Error("Scientific ranking is temporarily unavailable. Please retry."), { status: 503 });
+    for (const receipt of data.receipts) await recordUsage(receipt);
+    return { rankMap: new Map(Object.entries(data.ranks)), usage: data.usage };
+  };
 }
 
 export async function hybridRank(query, studies, { caches, embedder, external, scope, signal, recordUsage }) {

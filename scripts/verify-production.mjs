@@ -7,9 +7,10 @@ import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
+import { internalCredential, stagePythonApi, startPythonApi, usePythonApi } from './python-backend-runtime.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const staging = await mkdtemp(join(tmpdir(), 'scrapetx-production-'));
-let child, log = '';
+let child, gateway, log = '';
 try {
   // Stage the same runtime source directories as the Docker image.
   const dockerfile = await readFile(join(root, 'Dockerfile'), 'utf8');
@@ -18,15 +19,32 @@ try {
   await cp(join(root, 'package.json'), join(staging, 'package.json'));
   await cp(join(root, 'dist'), join(staging, 'dist'), { recursive: true });
   await symlink(join(root, 'node_modules'), join(staging, 'node_modules'), 'dir');
-  const socket = createServer();
-  await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
-  const port = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
-  child = spawn(process.execPath, ['server/index.js'], { cwd: staging, env: { PATH: process.env.PATH, NODE_ENV: 'production', HOST: '127.0.0.1', PORT: String(port) }, stdio: ['ignore','pipe','pipe'] });
+  async function availablePort() {
+    const socket = createServer();
+    await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
+    const port = socket.address().port;
+    await new Promise(resolve => socket.close(resolve));
+    return port;
+  }
+  const port = await availablePort();
+  const legacyPort = usePythonApi ? await availablePort() : port;
+  const shared = { PATH: process.env.PATH, NODE_ENV: 'production', HOST: '127.0.0.1' };
+  const credential = internalCredential();
+  child = spawn(process.execPath, ['server/index.js'], { cwd: staging, env: { ...shared, PORT: String(legacyPort),
+    ...(usePythonApi ? { SCRAPETX_LEGACY_PRIVATE: '1', SCRAPETX_INTERNAL_TOKEN: credential } : {}),
+  }, stdio: ['ignore','pipe','pipe'] });
   child.stdout.on('data', b => { log += b; }); child.stderr.on('data', b => { log += b; });
+  if (usePythonApi) {
+    await stagePythonApi(root, staging);
+    gateway = startPythonApi({ root, cwd: staging, port, env: { ...shared,
+      SCRAPETX_LEGACY_URL: 'http://127.0.0.1:' + legacyPort, SCRAPETX_INTERNAL_TOKEN: credential,
+    } });
+    gateway.stderr.on('data', b => { log += b; });
+    gateway.on('error', e => { log += e.code || e.name; });
+  }
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 80; i++) {
-    if (child.exitCode !== null) throw Error('Production failed to start:\n' + log);
+    if (child.exitCode !== null || gateway && (gateway.exitCode !== null || !gateway.pid)) throw Error('Production failed to start:\n' + log);
     try { if ((await fetch(base + '/api/health')).ok) break; } catch {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
@@ -43,6 +61,11 @@ try {
   assert.equal(logo.status, 200); assert.equal(logo.headers.get('x-content-type-options'), 'nosniff');
   assert.equal((await fetch(base + '/api/library')).status, 401);
   assert.equal((await fetch(base + '/api/health', { headers: { Origin: 'https://unrelated.example' } })).status, 403);
+  if (usePythonApi) {
+    const direct = 'http://127.0.0.1:' + legacyPort;
+    assert.equal((await fetch(direct + '/api/health')).status, 401);
+    assert.equal((await fetch(direct + '/api/health', { headers: { 'X-Scrapetx-Internal': credential } })).status, 200);
+  }
   // History deletion removes all duplicate queries, not just the visible listing,
   // while retaining another workspace and independent saved source records.
   const owner=randomBytes(32).toString('hex'),other=randomBytes(32).toString('hex');
@@ -83,8 +106,12 @@ try {
   const scientific = await call(owner, 'GET', '/api/scientific/status');
   assert.equal(scientific.ready, false);
   assert.equal((await fetch(base + '/api/scientific/jobs')).status, 401);
-  console.log('PASS: isolated production startup, deep links, provider assets, JSON API 404s, asset 404s, workspace-token and origin checks.');
+  console.log('PASS: isolated ' + (usePythonApi ? 'FastAPI' : 'Express') + ' production startup, deep links, provider assets, JSON API 404s, asset 404s, workspace-token and origin checks.');
 } finally {
-  if (child && child.exitCode === null) { child.kill('SIGTERM'); await new Promise(resolve => child.once('exit', resolve)); }
+  await Promise.all([gateway, child].filter(process => process?.pid && process.exitCode === null && process.signalCode === null).map(process => {
+    const exited = new Promise(resolve => process.once('exit', resolve));
+    process.kill('SIGTERM');
+    return exited;
+  }));
   await rm(staging, { recursive: true, force: true });
 }

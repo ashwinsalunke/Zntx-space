@@ -13,7 +13,7 @@ import { documentResult, prepareScientificAi, reportInputs, validateScientificAi
 import { createScientificStore, scienceFailure } from "./store.js";
 import { buildIntelligencePlan, intelligenceText } from "./intelligence/plan.js";
 import { createIntelligenceEngine } from "./intelligence/engine.js";
-import { createIntelligenceVectors } from "./intelligence/vectors.js";
+import { createIntelligenceVectors, createPythonRanker } from "./intelligence/vectors.js";
 import {
   ORIGINAL_FIGURE_ASSET, acquireFigure, figureOptions, figureSelection, identifyStructure, inspectStructure,
   processFigure, saveDigitization, structureSdf,
@@ -144,9 +144,11 @@ export function createScientificRouter({
 } = {}) {
   const router = express.Router();
   const files = createScientificFiles(directory);
-  const analyze = createIntelligenceEngine({ store, discover: findPapers, embedder, caches });
+  const analyze = createIntelligenceEngine({ store, discover: findPapers, embedder, caches, rank: createPythonRanker(env) || undefined });
+  const pythonMolecules = env.SCRAPETX_PYTHON_MOLECULES === "1";
   const jobs = createScientificJobs({
-    store, enabled: processor.configured, pollMs, now,
+    store, enabled: processor.configured, pollMs, now, excludedKind: pythonMolecules ? "molecule" : "",
+    concurrency: pythonMolecules ? 1 : 2,
     onFailure: () => console.warn("Scientific job storage is temporarily unavailable."),
     async execute(row, context) {
       if (row.kind === "report") return assemble(row, store, ai, context);
