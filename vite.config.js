@@ -8,8 +8,15 @@ export default defineConfig({
   define: { global: "globalThis" },
   // Ketcher's ESM entry contains require() calls. Use its explicit CommonJS build.
   resolve: { alias: [{ find: /^ketcher-core$/, replacement: require.resolve("ketcher-core") }] },
-  // Leave the standalone entry in place so its worker URL resolves in Vite dev.
-  optimizeDeps: { exclude: ["ketcher-standalone/dist/binaryWasm"], esbuildOptions: { define: { global: "globalThis" } } },
+  // Preserve the standalone worker URL while pre-bundling its CommonJS dependency.
+  optimizeDeps: {
+    exclude: ["ketcher-standalone/dist/binaryWasm"],
+    include: ["ketcher-react", "ketcher-core", "ketcher-standalone/dist/binaryWasm > @babel/runtime/regenerator"],
+    esbuildOptions: {
+      define: { global: "globalThis" },
+      inject: [require.resolve("./scripts/vite-browser-process.mjs")],
+    },
+  },
   worker: { format: "es" },
   server: {
     port: 5173,
