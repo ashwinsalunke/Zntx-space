@@ -8,28 +8,19 @@ The [Figure Intelligence guide](scientific-vision.md) covers PDF region renderin
 
 ## Local startup
 
-Use Node.js 22.13+ and Python 3.11+ on macOS or Linux. On Windows, the scientific service can run in WSL2 or Docker. The full Python setup adds layout-aware PDF extraction and RDKit. The minimal requirements support JATS, CSV, TSV and supplied figures.
+Set up the main FastAPI application with Node.js 22.13+ and Python 3.13. The full scientific environment adds layout-aware PDF extraction and RDKit. Minimal scientific requirements support JATS, CSV, TSV and supplied figures. On Windows, use WSL2 or Docker. [Python backend setup](python-backend.md#local-development)
 
 ```sh
-npm ci
-python3 -m venv scientific-service/.venv
+python3.13 -m venv scientific-service/.venv
 scientific-service/.venv/bin/pip install -r scientific-service/requirements-full.txt
-
-export SCIENTIFIC_SERVICE_URL=http://127.0.0.1:8787
-export SCIENTIFIC_SERVICE_TOKEN="$(openssl rand -hex 32)"
-npm exec -- concurrently -k -n science,api,web \
-  "cd scientific-service && .venv/bin/python -m uvicorn scrapetx_science.app:app --host 127.0.0.1 --port 8787 --limit-concurrency 8 --no-access-log" \
-  "node --watch server/index.js" \
-  "vite --host 127.0.0.1"
+SCRAPETX_RUN_SCIENCE=1 npm run dev
 ```
 
-Open [Scientific Report on port 5173](http://127.0.0.1:5173/scientific-report). If you use another Vite preview port, add `--port YOUR_PORT --strictPort` to the Vite command. Vite proxies Express on port 5180.
-
-If you already run the application, restart its Express process with the same service URL and token. For a built application, keep Uvicorn running with the settings above, then run `npm run build` and `npm start`. Open [Scientific Report on port 5180](http://127.0.0.1:5180/scientific-report).
+Open [Scientific Report on port 5173](http://127.0.0.1:5173/scientific-report). Set `SCRAPETX_VITE_PORT` to use another Vite port. For a built application, run `npm run build` followed by `SCRAPETX_RUN_SCIENCE=1 npm start` and open [Scientific Report on port 5180](http://127.0.0.1:5180/scientific-report).
 
 ## Private deployment
 
-Expose only the existing Express application to browsers. Run Uvicorn on the same host’s loopback interface, on an isolated container network with hostname `scientific-service`, or behind an authenticated HTTPS endpoint. Keep one Express scientific job runner attached to a durable volume. The science service remains stateless. The included [Python Dockerfile](../scientific-service/Dockerfile) builds the full processor with a non-root runtime user.
+Expose the main FastAPI application to browsers through the configured HTTP origin. Run the processor on loopback, on the isolated container network as `scientific-service`, or at its existing authenticated HTTPS endpoint. Keep the application and compatibility service attached to the same durable volume. FastAPI processes molecule jobs and the compatibility service processes the other scientific jobs. The processor remains stateless. [Processor Dockerfile](../scientific-service/Dockerfile)
 
 ```sh
 docker build -t scrapetx-science scientific-service
@@ -39,8 +30,8 @@ On a container deployment, connect it to the Express container over the private 
 
 | Variable | Applies to | Purpose |
 | --- | --- | --- |
-| `SCIENTIFIC_SERVICE_URL` | Express | Origin for the processor. Allowed values include loopback HTTP, isolated Docker host `scientific-service`, and HTTPS origins. |
-| `SCIENTIFIC_SERVICE_TOKEN` | Express and FastAPI | Shared random secret of 32–128 characters from `A–Z a–z 0–9 _ -`. |
+| `SCIENTIFIC_SERVICE_URL` | FastAPI and Express | Origin for the processor. Allowed values include loopback HTTP, isolated Docker host `scientific-service`, and HTTPS origins. |
+| `SCIENTIFIC_SERVICE_TOKEN` | FastAPI, Express and processor | Shared random secret of 32–128 characters from `A–Z a–z 0–9 _ -`. |
 | `SCIENTIFIC_STORAGE` | Express | `sqlite` by default. Set `supabase` to store job state and results in Postgres. |
 | `SCIENTIFIC_DATA_DIR` | Express | Private absolute directory on a persistent volume. Defaults to `.data/scientific`. Original uploads are stored here in both storage modes. |
 | `SUPABASE_URL` | Express | Existing project origin. Required for Supabase scientific storage. |
@@ -83,7 +74,7 @@ The December 3 stabilization benchmark matched all 16 expected readings, all 16 
 
 Europe PMC uses up to three attempts in a shared 15-second budget, with exponential backoff and bounded `Retry-After` handling. A December 3 live XML request reached the deadline with three timeouts and zero received HTTP headers. The app reports the failed source and still returns successful metadata from other providers when available. Valid matching open-access XML is cached for ten minutes. Upload an authorized copy when a source is unreachable.
 
-The scientific end-to-end check starts real Express and FastAPI processes, uses disposable SQLite and synthetic data, and verifies persistence after restarting Express. The Node tests mock outbound AI and Supabase HTTP calls. To try the workflow in a browser, upload both [optical-standards.xml](../fixtures/scientific/optical-standards.xml) and [calibration.csv](../fixtures/scientific/calibration.csv), choose the processed document in the report builder, then select **Graphs** and click a point.
+With `BACKEND_TEST_PYTHON=1`, the scientific end-to-end check starts the Python ingress, Express and the scientific processor. It verifies persistence after restarting both application services. To try the workflow in a browser, upload both fixture files, choose the processed document in the report builder, then select **Graphs** and click a point. [JATS fixture](../fixtures/scientific/optical-standards.xml) · [CSV fixture](../fixtures/scientific/calibration.csv)
 
 ## Next phases
 

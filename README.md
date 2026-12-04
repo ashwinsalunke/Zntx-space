@@ -12,17 +12,19 @@ The [brand guide](docs/brand.md) documents the supplied identity, typography, in
 
 ## Start
 
-Requires Node 24 (or Node 22.13+).
+Requires Node 24 (or Node 22.13+) and Python 3.13.
 
 ```sh
 npm ci
-cp .env.example .env.local
+test -e .env.local || cp .env.example .env.local
+python3.13 -m venv backend/.venv
+backend/.venv/bin/pip install -r backend/requirements.txt
 npm run dev
 ```
 
-Open **http://127.0.0.1:5173**. The API runs at **http://127.0.0.1:5180**. No login screen, paid subscription, or API key is needed for public research search. Without Supabase settings, workspace data uses local SQLite.
+Open [the workspace](http://127.0.0.1:5173). Vite sends API requests to FastAPI on port 5180. The launcher also starts the private Express compatibility service. Public research search is available without a login or API key. Without Supabase settings, workspace data uses local SQLite.
 
-For a built server, run `npm run build` and `npm start`, then open port 5180. See [deployment instructions](docs/deployment.md) for Supabase, Docker, and hosted settings.
+For a built server, run `npm run build` and `npm start`, then open port 5180. The backend guide covers Docker, Supabase, API ownership, and direct Express rollback. [Python backend guide](docs/python-backend.md)
 
 **Scientific Report** processes authorized JATS XML, PDFs and supplementary datasets using a private Python service. It retains source locations for extracted values and figures, provides RDKit calculations and builds interactive graphs from selected evidence. See the [scientific processing setup and verification guide](docs/scientific-processing.md).
 
@@ -67,7 +69,10 @@ Export backups before clearing browser storage. Possession of the private worksp
 
 ```sh
 npm test
+backend/.venv/bin/python -m unittest discover -s backend/tests -v
+npm run verify:backend
 npm run build
+BACKEND_TEST_PYTHON=1 npm run verify:production
 npm audit
 npm run verify:cloud  # requires the local API; creates/deletes a disposable record
 ```
