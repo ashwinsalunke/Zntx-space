@@ -7,13 +7,16 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse
 from .compatibility import CompatibilityAPI, RejectCookies
 from .ai import AIProvider, provider_api
 from .config import Settings
+from .connections import Connections
 from .core import APIError, PublicBoundary, configure_logging
+from .docking import Docking
 from .evidence import evidence_api
 from .europe_pmc import EuropePMC, europe_api
 from .intelligence import planning_api
 from .public_ai import PublicAI
 from .ranking import HybridRanker, rank_api
 from .science_api import ScienceAPI
+from .search_connector import ExternalSearch
 from .workspace import PostgrestWorkspace, WorkspaceStore, workspace_api
 
 PROVIDERS = ["Crossref", "Europe PMC", "PubMed", "PubChem", "ChEMBL", "ClinicalTrials.gov", "openFDA"]
@@ -59,12 +62,19 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             app.state.services = services
             app.state.ai = AIProvider(settings.values, services)
             app.state.public_ai = PublicAI(app.state.ai) if settings.values.get("SCRAPETX_PYTHON_AI", "1") == "1" else None
+            app.state.connections = Connections(settings, services) if settings.values.get("SCRAPETX_PYTHON_CONNECTIONS", "1") == "1" else None
+            search = ExternalSearch(app.state.connections) if app.state.connections else None
+            app.state.external_search = search
             app.state.ranks = HybridRanker(settings, services, app.state.ai)
             app.state.europe = EuropePMC(services)
+            docking = Docking(settings, private) if settings.values.get("SCRAPETX_PYTHON_DOCKING") == "1" else None
+            app.state.docking = docking
             native_science = settings.values.get("SCRAPETX_PYTHON_SCIENCE") == "1"
             own_jobs = native_science or settings.values.get("SCRAPETX_PYTHON_MOLECULES") == "1"
             science = ScienceAPI(settings, services, private, app.state.ai) if own_jobs else None
             app.state.science = science if native_science else None
+            if docking:
+                await docking.start()
             if science and science.base:
                 science.runner.start()
             try:
@@ -72,6 +82,10 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             finally:
                 if science:
                     await science.runner.close()
+                if docking:
+                    await docking.close()
+                if search:
+                    await search.close()
                 await app.state.workspaces.close()
 
     app = FastAPI(title="scrapeTx", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False)
@@ -130,6 +144,12 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             result = await workspace_api(request, request.app.state.workspaces)
             if result is None and lower.startswith("api/ai/") and request.app.state.public_ai:
                 result = await request.app.state.public_ai.dispatch(request, lower.split("/", 2)[-1])
+            if result is None and lower.startswith("api/docking/") and request.app.state.docking:
+                result = await request.app.state.docking.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
+            if result is None and lower.startswith("api/connections/") and request.app.state.connections:
+                result = await request.app.state.connections.dispatch(request, lower.split("/", 2)[-1])
+            if result is None and lower == "api/google-search/search" and request.method in {"GET", "HEAD"} and request.app.state.external_search:
+                result = await request.app.state.external_search.dispatch(request)
             if result is None and lower.startswith("api/scientific/") and request.app.state.science:
                 result = await request.app.state.science.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)

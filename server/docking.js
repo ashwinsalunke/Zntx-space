@@ -273,11 +273,12 @@ export function createDockingRouter({
   timeoutMs = 120000,
   maxQueued = 2,
   dailyLimit = 10,
+  pythonQueue = false,
 } = {}) {
   const router = express.Router(),
     pending = [],
     operations = new Map();
-  let db,
+  let db, nativeDriver,
     running = false,
     closed = false;
   const open = () => {
@@ -289,7 +290,7 @@ export function createDockingRouter({
     db.exec(
       "CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,scope TEXT NOT NULL,created_at TEXT NOT NULL,status TEXT NOT NULL,manifest TEXT NOT NULL); CREATE INDEX IF NOT EXISTS docking_scope ON jobs(scope,created_at)",
     );
-    const stale = db
+    const stale = pythonQueue ? [] : db
       .prepare("SELECT manifest FROM jobs WHERE status IN ('queued','running')")
       .all();
     for (const row of stale) {
@@ -589,6 +590,8 @@ export function createDockingRouter({
       })();
       try {
         await entry.promise;
+        if (pythonQueue && !closed && get(entry.scope, job.id)?.status === "queued")
+          await writeFile(path.join(directory(job.id), ".ready"), "", { flag: "wx", mode: 0o600 });
       } catch {
         operations.delete(job.id);
         if (closed)
@@ -596,7 +599,7 @@ export function createDockingRouter({
             503,
             "Docking is shutting down. Try again shortly.",
           );
-        if (entry.cancelled) {
+        if (entry.cancelled || get(entry.scope, job.id)?.status === "cancelled") {
           res.status(202).json(get(entry.scope, job.id));
           return;
         }
@@ -615,6 +618,11 @@ export function createDockingRouter({
       if (entry.cancelled || entry.control.signal.aborted) {
         operations.delete(job.id);
         res.status(202).json(get(entry.scope, job.id));
+        return;
+      }
+      if (pythonQueue) {
+        operations.delete(job.id);
+        res.status(202).json(job);
         return;
       }
       pending.push(entry);
@@ -702,8 +710,32 @@ export function createDockingRouter({
       code: "DOCKING_ERROR",
     });
   });
+  router.runClaim = async (req, res) => {
+    if (!pythonQueue) return res.status(404).json({ error: "API endpoint not found." });
+    const { owner, id } = req.body || {};
+    if (typeof owner !== "string" || !/^[a-f0-9]{64}$/.test(owner) || !uuid(id)) return res.sendStatus(400);
+    const job = get(owner, id);
+    if (nativeDriver || closed || job?.status !== "running") return res.sendStatus(409);
+    const controller = new AbortController();
+    res.once("close", () => { if (!res.writableFinished) controller.abort(); });
+    const promise = run({ directory: directory(id), receptorPath: path.join(directory(id), "receptor.pdbqt"),
+      ligandPath: path.join(directory(id), "ligand.pdbqt"), ...job.parameters, signal: controller.signal });
+    nativeDriver = { controller, promise };
+    try {
+      const result = await promise;
+      if (!controller.signal.aborted) res.json({ energies: result.energies });
+    } catch (error) {
+      if (!controller.signal.aborted) res.status(502).json({ code: error.code === "ENGINE_TIMEOUT" ? "ENGINE_TIMEOUT" : "ENGINE_FAILED" });
+    } finally {
+      nativeDriver = undefined;
+    }
+  };
   router.close = async () => {
     closed = true;
+    if (nativeDriver) {
+      nativeDriver.controller.abort();
+      await Promise.allSettled([nativeDriver.promise]);
+    }
     for (const entry of operations.values()) {
       entry.cancelled = true;
       entry.control.abort();

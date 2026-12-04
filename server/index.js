@@ -125,8 +125,9 @@ app.get("/api/config", (req, res) =>
 );
 app.use("/api/source-pdf", createPublicPdfRouter());
 app.use("/api/biomedical", biomedicalRouter);
-const dockingRouter = createDockingRouter();
+const dockingRouter = createDockingRouter({ pythonQueue: privateCompatibility && process.env.SCRAPETX_PYTHON_DOCKING === "1" });
 app.use("/api/docking", dockingRouter);
+if (authenticatePrivate) app.post("/_private/docking/execute", authenticatePrivate, dockingRouter.runClaim);
 const scientificRouter = createScientificRouter({
   directory: process.env.SCIENTIFIC_DATA_DIR || undefined,
   openArticleXml: discoveryRouter.openArticleXml,

@@ -21,6 +21,7 @@ const projectId = randomUUID();
 let apiProcess, scientificProcess, gatewayProcess;
 let errors = "";
 const stageDirectory = process.env.SCIENTIFIC_STAGING_DIR;
+const dockingBinary = process.env.DOCKING_VERIFY_BINARY;
 
 function stagingConnection() {
   if (!stageDirectory) return null;
@@ -70,7 +71,8 @@ async function eventually(check, message) {
 
 try {
   const cloud = stagingConnection();
-  await Promise.all(["server", "shared", "package.json"].map(target => cp(join(root, target), join(staging, target), { recursive: true })));
+  await Promise.all(["server", "shared", "package.json", ...(dockingBinary ? ["fixtures/docking"] : [])]
+    .map(target => cp(join(root, target), join(staging, target), { recursive: true })));
   await symlink(join(root, "node_modules"), join(staging, "node_modules"), "dir");
   const sciencePort = await freePort();
   const apiPort = await freePort();
@@ -87,6 +89,7 @@ try {
       SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
       ...(usePythonApi ? { SCRAPETX_LEGACY_PRIVATE: "1", SCRAPETX_INTERNAL_TOKEN: credential,
         SCRAPETX_PYTHON_URL: "http://127.0.0.1:" + gatewayPort, SCRAPETX_PYTHON_MOLECULES: "1", SCRAPETX_PYTHON_SCIENCE: "1" } : {}),
+      ...(dockingBinary ? { DOCKING_VINA_PATH: resolve(dockingBinary), SCRAPETX_PYTHON_DOCKING: usePythonApi ? "1" : "0" } : {}),
       ...cloud,
     });
   }
@@ -95,6 +98,7 @@ try {
       PATH: process.env.PATH, NODE_ENV: "production", SCRAPETX_LEGACY_URL: "http://127.0.0.1:" + apiPort,
       SCRAPETX_INTERNAL_TOKEN: credential, SCIENTIFIC_SERVICE_URL: scientificOrigin, SCIENTIFIC_SERVICE_TOKEN: serviceToken,
       SCRAPETX_PYTHON_MOLECULES: "1", SCRAPETX_PYTHON_SCIENCE: "1", ...cloud,
+      ...(dockingBinary ? { SCRAPETX_PYTHON_DOCKING: "1" } : {}),
     } });
     child.stderr.on("data", chunk => { errors = (errors + chunk).slice(-2000); });
     child.on("error", failure => { errors = failure.code || failure.name; });
@@ -278,6 +282,30 @@ try {
   assert.match(svg.headers.get("content-type"), /image\/svg\+xml/);
   assert.match(await svg.text(), /<svg/);
   assert.equal((await fetch(origin + "/api/scientific/jobs/" + document.id, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
+  if (dockingBinary) {
+    const status = await call("GET", "/api/docking/status");
+    assert.equal(status.configured, true, "Provide the installed official Vina executable");
+    const example = await call("GET", "/api/docking/example");
+    const job = await call("POST", "/api/docking/jobs", { receptor: example.receptor, ligand: example.ligand, box: example.box,
+      name: "Prepared docking fixture", exhaustiveness: 1, numModes: 2, seed: 42 });
+    const run = async () => {
+      for (let i = 0; i < 280; i++) {
+        const saved = await call("GET", "/api/docking/jobs/" + job.id);
+        assert.notEqual(saved.status, "failed", saved.error);
+        if (saved.status === "completed") return saved;
+        await delay(200);
+      }
+      assert.fail("Vina fixture did not complete");
+    };
+    const result = await run();
+    assert.ok(result.energies.length >= 1 && Number.isFinite(result.energies[0].affinity));
+    assert.equal(result.inputs.ligand.sha256, createHash("sha256").update(example.ligand.text).digest("hex"));
+    const scorePath = "/api/docking/jobs/" + job.id + "/files/scores.csv";
+    const exported = await fetch(origin + scorePath, { headers: { "X-Workspace-Token": workspace } });
+    assert.match(await exported.text(), new RegExp("^mode,affinity_kcal_mol,rmsd_lower_angstrom,rmsd_upper_angstrom\\n1,"));
+    assert.equal((await fetch(origin + scorePath, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
+    console.log("PASS: prepared AutoDock Vina tutorial through the " + (usePythonApi ? "Python" : "Express") + " queue, provenance and scoped CSV download.");
+  }
   console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + ", " + (usePythonApi ? "Python ingress" : "Express ingress") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
   console.log("PASS: report-linked analysis, source-backed measurements, screening decision persistence and reopening.");
   console.log("PASS: source-linked figure jobs, RDKit structure review, report attachment, and separate graph estimates.");
