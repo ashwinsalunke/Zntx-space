@@ -11,6 +11,7 @@ from .core import APIError, PublicBoundary, configure_logging
 from .evidence import evidence_api
 from .europe_pmc import EuropePMC, europe_api
 from .intelligence import planning_api
+from .public_ai import PublicAI
 from .ranking import HybridRanker, rank_api
 from .science_api import ScienceAPI
 from .workspace import PostgrestWorkspace, WorkspaceStore, workspace_api
@@ -57,6 +58,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             app.state.workspaces = WorkspaceStore(settings.sqlite, PostgrestWorkspace(supabase, publishable, services) if cloud else None)
             app.state.services = services
             app.state.ai = AIProvider(settings.values, services)
+            app.state.public_ai = PublicAI(app.state.ai) if settings.values.get("SCRAPETX_PYTHON_AI", "1") == "1" else None
             app.state.ranks = HybridRanker(settings, services, app.state.ai)
             app.state.europe = EuropePMC(services)
             native_science = settings.values.get("SCRAPETX_PYTHON_SCIENCE") == "1"
@@ -70,6 +72,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             finally:
                 if science:
                     await science.runner.close()
+                await app.state.workspaces.close()
 
     app = FastAPI(title="scrapeTx", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan, redirect_slashes=False)
     app.add_middleware(PublicBoundary, settings=settings)
@@ -125,6 +128,8 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
                     return JSONResponse({"storage": storage_name, "cloud": cloud, "projectUrl": supabase or None,
                                          "workspaceMode": "private browser workspace", "version": "0.3.0"})
             result = await workspace_api(request, request.app.state.workspaces)
+            if result is None and lower.startswith("api/ai/") and request.app.state.public_ai:
+                result = await request.app.state.public_ai.dispatch(request, lower.split("/", 2)[-1])
             if result is None and lower.startswith("api/scientific/") and request.app.state.science:
                 result = await request.app.state.science.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)

@@ -20,6 +20,7 @@ const foreign = randomBytes(32).toString("hex");
 const children = [];
 let calls = [];
 let fixtureMode = "recover";
+let fixtureArtifact = "";
 let providerWaiting, providerClosed;
 const provider = createServer(async (req, res) => {
   const chunks = [];
@@ -32,6 +33,7 @@ const provider = createServer(async (req, res) => {
     return;
   }
   let content = "Unverifiable statement [[cite:unknown]].";
+  if (fixtureMode === "artifact") content = fixtureArtifact;
   if (fixtureMode === "recover" && calls.length === 2) content = "The fixture describes a calibration check [[cite:S1]].";
   if (fixtureMode.startsWith("evidence")) {
     content = JSON.stringify({ assessments: [{ sourceId: "S1", relation: "supports", explanation: "The supplied text describes the check.",
@@ -207,6 +209,32 @@ try {
   const unmatched = await match(oldApi, "evidence-unmatched", 502);
   assert.equal(unmatched.code, "EVIDENCE_MATCH_FAILED");
   assert.deepEqual(await match(fastApi, "evidence-unmatched", 502), unmatched);
+
+  const cited = "The reference describes the calibration [[cite:S1]].";
+  const tasks = {
+    guide: { reply: "Use the prepared example to learn the process.", steps: ["Open a workspace."], topic: "", question: "", suggestions: [], actions: ["papers"] },
+    draft: cited, explain: cited, paraphrase: cited, topics: cited,
+    diagram: { title: "Calibration", summary: cited, nodes: [{ id: "a", label: "Measure" }, { id: "b", label: "Compare" }], edges: [{ from: "a", to: "b" }] },
+    "workflow-plan": { title: "Calibration study", query: "optical calibration", note: "Planning" },
+    "workflow-paper": { title: "Calibration review", sections: [{ heading: "Introduction", content: cited }, { heading: "Methods", content: "Review supplied evidence." }] },
+    "workflow-slides": { slides: [{ title: "Overview", content: cited, notes: "", layout: "title" }, { title: "Evidence", content: cited, notes: "", layout: "content" }] },
+    "topic-scan": { summary: cited, topics: ["Stability", "Controls", "Validation"].map(title => ({ title, question: "What did the study compare?",
+      whyNow: cited, approach: "Review calibration standards.", firstStep: "Find comparable readings.", limitation: "Limited records.", method: "review", difficulty: "introductory" })) },
+  };
+  fixtureMode = "artifact";
+  for (const [task, artifact] of Object.entries(tasks)) {
+    fixtureArtifact = typeof artifact === "string" ? artifact : JSON.stringify(artifact);
+    const input = task === "guide" ? { task, prompt: '{"request":"Prepare a PowerPoint about docking"}' }
+      : { ...prompt, task, ...(task === "workflow-plan" ? { evidence: [] } : {}) };
+    const invoke = async origin => {
+      calls = [];
+      const { generatedAt, ...answer } = await checked(await request(origin, ai, "POST", input));
+      return { answer, calls };
+    };
+    assert.deepEqual(await invoke(fastApi), await invoke(oldApi), "AI task parity for " + task);
+  }
+  const aiStatus = endpoint => request(endpoint, "/api/ai/status").then(checked);
+  assert.deepEqual(await aiStatus(fastApi), await aiStatus(oldApi));
   fixtureMode = "wait";
   const controller = new AbortController();
   const providerStarted = new Promise(resolve => { providerWaiting = resolve; });
@@ -219,7 +247,7 @@ try {
   }
   await cancelled;
   await Promise.race([disconnected, delay(5000, undefined, { ref: false }).then(() => assert.fail("Provider call did not cancel"))]);
-  console.log("PASS: citation recovery, exact passage matching, missing and fabricated evidence rejection, private consent, and downstream provider cancellation.");
+  console.log("PASS: provider and response parity for all public AI tasks, citation recovery, exact passages, consent, and cancellation.");
 
   for (const [route, file, payload] of [
     ["document", "word/document.xml", { format: "docx", title: "Verified export", content: "Evidence: https://doi.org/10.1234/fixture" }],

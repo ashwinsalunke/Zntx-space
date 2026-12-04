@@ -12,6 +12,7 @@ COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/__init__.py ./backend/__init__.py
 COPY backend/app ./backend/app
+COPY shared/ai-contract.json ./shared/ai-contract.json
 COPY --from=web /app/dist ./dist
 RUN mkdir -p /app/.data && chown 1000:1000 /app/.data
 USER 1000:1000

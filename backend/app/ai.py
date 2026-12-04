@@ -95,6 +95,8 @@ class AIConfig:
     endpoint: str
     api_key: str = field(repr=False)
     configured: bool = False
+    error: str | None = None
+    missing: tuple[str, ...] = ()
 
     @classmethod
     def load(cls, env):
@@ -105,18 +107,33 @@ class AIConfig:
         secret = env.get("AI_API_KEY", "").strip()
         if adapter == "google":
             model = model.removeprefix("models/")
-            valid = MODEL.fullmatch(model) and (not alternate or MODEL.fullmatch(alternate) and alternate != model)
-            return cls(adapter, model, alternate, embedding, GOOGLE + model + ":generateContent", secret, bool(valid and secret))
+            error = "The private AI deployment identifier is invalid. Check the server configuration." if model and not MODEL.fullmatch(model) else None
+            if alternate and (not MODEL.fullmatch(alternate) or alternate == model):
+                error = "The private alternate AI connection is invalid. Use a different valid deployment identifier in the server configuration."
+            missing = tuple(key for key, value in (("AI_MODEL", model), ("AI_API_KEY", secret)) if not value)
+            return cls(adapter, model, alternate, embedding, GOOGLE + model + ":generateContent", secret, not error and not missing, error, missing)
+        local, endpoint, error = False, "", None
         try:
             raw = env.get("AI_BASE_URL", "").strip()
             value = urlsplit(raw or "https://api.openai.com/v1")
             local = value.hostname in LOOPBACK and bool(raw)
-            valid = (adapter in {"openai", "openai-compatible"} and COMPATIBLE_MODEL.fullmatch(model) and not alternate
-                     and value.hostname and value.username is None and value.password is None and not value.query and not value.fragment
-                     and (value.scheme == "https" or value.scheme == "http" and local) and (local or secret))
-            return cls(adapter, model, "", "", value.geturl().rstrip("/") + "/chat/completions", secret, bool(valid))
+            if not (value.hostname and value.username is None and value.password is None and not value.query and not value.fragment
+                    and not re.search(r"[\s\\]", value.hostname) and value.port != 0
+                    and (value.scheme == "https" or value.scheme == "http" and local)):
+                raise ValueError
+            endpoint = value.geturl().rstrip("/") + "/chat/completions"
         except ValueError:
-            return cls(adapter, model, "", "", "", secret, False)
+            error = ("AI_BASE_URL must be an HTTPS API base URL without credentials, query, or fragment. "
+                     "HTTP is allowed only for explicitly configured localhost, 127.0.0.1, or ::1.")
+        if adapter not in {"openai", "openai-compatible"}:
+            error = "The private AI adapter setting is invalid. Check the server configuration."
+            local = False
+        if model and not COMPATIBLE_MODEL.fullmatch(model):
+            error = "AI_MODEL must be a valid model identifier of at most 120 characters."
+        if alternate:
+            error = "The private alternate AI connection is not supported by the selected adapter."
+        missing = tuple(key for key, value in (("AI_MODEL", model), ("AI_API_KEY", local or secret)) if not value)
+        return cls(adapter, model, "", "", endpoint, secret, not error and not missing, error, missing)
 
     @property
     def can_embed(self):

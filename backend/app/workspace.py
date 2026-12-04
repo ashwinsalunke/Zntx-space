@@ -1,6 +1,7 @@
 import asyncio
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, closing
 from urllib.parse import unquote
 
@@ -138,6 +139,8 @@ class WorkspaceStore:
         self.init_lock = asyncio.Lock()
         self.sqlite_slots = asyncio.Semaphore(12)
         self.locks = {}
+        self.read_executor = None
+        self.reader = None
 
     def connect(self):
         connection = sqlite3.connect(self.database, timeout=5)
@@ -150,11 +153,15 @@ class WorkspaceStore:
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SQL_SCHEMA)
 
+    async def ensure_local(self):
+        if not self.initialized:
+            async with self.init_lock:
+                if not self.initialized:
+                    await asyncio.to_thread(self.init_sqlite)
+                    self.initialized = True
+
     async def local(self, operation):
-        async with self.init_lock:
-            if not self.initialized:
-                await asyncio.to_thread(self.init_sqlite)
-                self.initialized = True
+        await self.ensure_local()
 
         def work():
             with closing(self.connect()) as connection, connection:
@@ -162,6 +169,26 @@ class WorkspaceStore:
 
         async with self.sqlite_slots:
             return await asyncio.to_thread(work)
+
+    async def read_local(self, owner, collection, record_id=None):
+        await self.ensure_local()
+        if self.read_executor is None:
+            self.read_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workspace-reader")
+
+        def read():
+            if self.reader is None:
+                self.reader = self.connect()
+                self.reader.execute("PRAGMA query_only=ON")
+            return self.select(self.reader, owner, collection, record_id)
+
+        async with self.sqlite_slots:
+            return await asyncio.get_running_loop().run_in_executor(self.read_executor, read)
+
+    async def close(self):
+        if self.read_executor is not None:
+            if self.reader is not None:
+                await asyncio.get_running_loop().run_in_executor(self.read_executor, self.reader.close)
+            self.read_executor.shutdown()
 
     @asynccontextmanager
     async def serialize(self, key):
@@ -186,14 +213,12 @@ class WorkspaceStore:
 
     async def list(self, token, collection):
         check(collection)
-        rows = await self.cloud.read(token, collection) if self.cloud else await self.local(
-            lambda connection: self.select(connection, sha256(token), collection))
+        rows = await self.cloud.read(token, collection) if self.cloud else await self.read_local(sha256(token), collection)
         return [unpack(row) for row in rows]
 
     async def get(self, token, collection, record_id):
         check(collection, record_id)
-        rows = await self.cloud.read(token, collection, record_id) if self.cloud else await self.local(
-            lambda connection: self.select(connection, sha256(token), collection, record_id))
+        rows = await self.cloud.read(token, collection, record_id) if self.cloud else await self.read_local(sha256(token), collection, record_id)
         return unpack(rows[0]) if rows else None
 
     @staticmethod
