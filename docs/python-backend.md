@@ -1,6 +1,6 @@
 # Python backend
 
-FastAPI serves the existing React build and `/api`. A private Express service handles endpoints that still use the established JavaScript implementations. The existing scientific processor runs separately, so document parsing and RDKit calculations retain their process boundary. This branch uses the Phase 3 contracts and data formats described in the [migration matrix](python-backend-migration-matrix.md).
+FastAPI serves the React build and `/api`. It owns workspace records, public AI tasks, scientific job state, report assembly, docking scheduling, and SerpAPI connections. Private Express handles the retained endpoints and execution adapters. The scientific processor runs separately with the existing parsing, RDKit, and figure interfaces. [Migration matrix](python-backend-migration-matrix.md)
 
 ## API ownership
 
@@ -11,11 +11,13 @@ FastAPI serves the existing React build and `/api`. A private Express service ha
 | `GET /api/records/{collection}`, `GET/PUT/DELETE /api/records/{collection}/{id}` | FastAPI preserves record IDs, timestamps and serialized workspace data. Send `X-Workspace-Token`. Record IDs such as DOIs with slashes must be URL encoded. |
 | `/api/library`, `/api/drafts`, `/api/history`, `POST /api/project-items/{collection}/{id}` | FastAPI provides the existing library, draft, history and project membership operations. A write can pass `X-Research-Project`. Explicit attachment takes a JSON `projectId`. |
 | `POST /api/scientific/intelligence/plan` | FastAPI returns `plan` with the scoped question, search queries, expansions and screening criteria. An optional project header must refer to an owned project. |
-| `/api/ai/*` | Express checks the public task, inputs and private-source consent, compiles the prompt and verifies the resulting task artifact and citation identifiers. Python calls the configured provider and validates exact supporting excerpts for `/api/ai/evidence`. |
-| `/api/scientific/*` | Express handles admission, job status, files, cancellation, reports and review mutations. A persistent Python worker executes and recovers molecule jobs. Python ranks research intelligence candidates using BM25, local concepts and optional semantic embeddings. The scientific processor handles supported source extraction, figures and molecular calculations. |
+| `GET /api/ai/status`, `POST /api/ai/generate`, `POST /api/ai/evidence` | FastAPI uses the shared task schemas to compile prompts, enforce consent, validate artifacts and allowed citation identifiers, match verbatim supporting excerpts, and call the configured provider. |
+| `/api/scientific/status`, `/jobs`, `/jobs/{id}`, `/jobs/{id}/cancel`, `/jobs/{id}/retry`, `/molecules`, `/reports` under `/api/scientific` | FastAPI owns scoped persistence, progress, leases, cancellation, retries, molecule execution and report assembly. Other scientific endpoints retain the JavaScript intake, review and download routes. |
+| `GET /api/docking/jobs`, `GET /api/docking/jobs/{id}`, `POST /api/docking/jobs/{id}/cancel` | FastAPI owns job state and runs the private Vina driver. The existing Express submission route validates and seals input, and the authorized result download routes stay in use. |
+| `GET /api/connections/status`, `POST/DELETE /api/connections/serpapi`, `GET /api/google-search/search` | FastAPI uses the existing workspace credential vault and SerpAPI request and result formats. |
 | Remaining `/api/*` | The gateway preserves the existing browser contract through Express, including streamed downloads, cookies and OAuth redirects. |
 
-The bearer-authenticated internal endpoints are `POST /internal/v1/ai`, `/internal/v1/evidence`, `/internal/v1/rank` and `/internal/v1/europe-pmc`. They accept bounded JSON packets. Provider destinations and credentials come from server settings. Express uses Python's Europe PMC transport for multi-source discovery and open-access JATS retrieval. The existing discovery layer verifies identity and access, deduplicates results and caches validated documents. OpenAPI and interactive documentation are disabled on the public deployment.
+Private Python endpoints under `/internal/v1` use bearer authentication and bounded JSON. The compatibility adapters submit validated scientific jobs and post usage receipts on that boundary. Python calls the authenticated Express worker for document, figure, and analysis execution and consumes its bounded progress stream. For docking, the private adapter starts Vina only for a staged run claimed by the queue. Express also uses the Python Europe PMC transport for multi-source search and authorized JATS retrieval. Public OpenAPI and interactive documentation are disabled.
 
 ## Local development
 
@@ -63,7 +65,9 @@ The named volume defaults to `scrapetx_workspace`. Set `SCRAPETX_DATA_VOLUME` to
 | `SCRAPETX_RUN_SCIENCE`, `SCRAPETX_SCIENTIFIC_PORT` | Local launcher opt-in and optional port for the separate processor. Defaults `0` and `8787`. |
 | `SCRAPETX_INTERNAL_TOKEN` | Server-only shared backend credential. Required by Compose. Use 32–128 letters, digits, dashes or underscores. |
 | `SCRAPETX_LEGACY_URL`, `SCRAPETX_PYTHON_URL`, `SCRAPETX_LEGACY_PRIVATE` | Private gateway addresses and compatibility authentication. The launcher and Compose set these together. |
-| `SCRAPETX_PYTHON_MOLECULES` | Job owner switch. The launcher and Compose set it on both services. Standalone Express owns these jobs when the flag is absent or `0`. |
+| `SCRAPETX_PYTHON_AI`, `SCRAPETX_PYTHON_CONNECTIONS` | Public AI and SerpAPI switches. Default `1`. Set either to `0` to use its existing JavaScript routes. |
+| `SCRAPETX_PYTHON_SCIENCE`, `SCRAPETX_PYTHON_DOCKING` | Queue owner switches. The launcher and Compose set them on both app services and default to `1`. Set to `0` on both services for the respective rollback. |
+| `SCRAPETX_PYTHON_MOLECULES` | Molecule-only worker switch when `SCRAPETX_PYTHON_SCIENCE=0`. The launcher enables it when a private processor is configured. Compose defaults to `1`. Set both scientific switches to `0` for full scientific rollback. |
 | `SCRAPETX_RUNTIME_ENV`, `SCRAPETX_BIND`, `SCRAPETX_PORT` | Compose runtime configuration file, published IP and published port. The bind defaults to loopback. |
 | `SCRAPETX_DATA_VOLUME`, `SCRAPETX_DATA_MOUNT` | Compose volume name or explicit host bind path. Both application services share the same data. |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` | Optional managed workspace origin and publishable PostgREST key. Empty uses the local workspace database. |
@@ -76,7 +80,7 @@ Existing connector, docking, image generation and optional recognition settings 
 
 ## Database and storage
 
-Python opens the existing `.data/zntx.db` workspace database. The scientific database and local vector cache retain their files under `.data/scientific` by default. On Supabase, the workspace adapter forwards the browser capability and publishable key so the existing row-level security policy applies. The scientific job and vector adapters use server-only PostgREST credentials, workspace and project scope, and revision checks on job updates. Python and Express read the same job IDs, project links, and result versions. Original documents, generated local assets, and the connector vault still need the existing private filesystem and backup policy.
+Python reads existing workspace records from `.data/zntx.db`. The scientific database and local vector cache retain their files under `.data/scientific` by default. Docking uses the existing database and run directories under `.data/docking`. Python and Express share the original connector vault and key. Back up both together with the originals and generated assets on the private volume. On Supabase, the workspace adapter forwards the browser capability and publishable key so the existing row-level security policy applies. Scientific job and vector adapters use server-only PostgREST credentials, workspace and project scope, and revision checks on job updates.
 
 This branch requires no new SQL. New installations apply the repository's four existing migrations in timestamp order. The verification used a disposable local Supabase stack with the vector extension and scoped vector RPC. [Workspace records](../supabase/migrations/20261016095044_research_workspaces.sql) · [Scientific jobs](../supabase/migrations/20261203074735_scientific_processing_jobs.sql) · [Vectors and research intelligence](../supabase/migrations/20261203132627_scientific_research_intelligence.sql) · [Figures](../supabase/migrations/20261203150947_scientific_figure_intelligence.sql)
 
@@ -90,48 +94,60 @@ npm run build
 npm run verify:production
 BACKEND_TEST_PYTHON=1 npm run verify:production
 npm run verify:backend
+npm run verify:scientific
 BACKEND_TEST_PYTHON=1 npm run verify:scientific
+BACKEND_TEST_PYTHON=1 DOCKING_VERIFY_BINARY=/path/to/vina npm run verify:scientific
 BACKEND_TEST_PYTHON=1 SCIENTIFIC_STAGING_DIR=/path/to/disposable-supabase npm run verify:scientific
+npm run benchmark:backend
 (cd scientific-service && .venv/bin/python benchmark.py)
 node scripts/benchmark-intelligence.mjs
 node scripts/benchmark-figure-digitization.mjs
 ```
 
-The migration passed 284 Node tests, 14 backend Python unit tests, 13 scientific Python tests and a separate Python pgvector integration test against the isolated stack. Both production entry points passed the launch smoke checks. Integration tests exercised shared identifiers and bidirectional record edits, project scope, direct private service denial, foreign-origin rejection, citation recovery, exact-passage matching, provider cancellation, private-document consent, real Office archive contents, and scientific job lease recovery on SQLite and Supabase. The Docker browser test created a project, extracted eight observations from the JATS and CSV fixtures, opened a plotted value's exact CSV row, and reopened the report at 390 px with no page overflow.
+| Check | Result |
+| --- | --- |
+| Baseline and suites | All 284 existing Node tests passed. Python passed 41 unit tests, including the existing 27, and a separate pgvector integration test on isolated Supabase. Both production entry points and the Vite build passed. |
+| API and storage parity | The harness verified all 11 public AI task contracts, citation correction, exact passages, consent, cancellation, and actual DOCX and PPTX archives. Scientific verification passed on SQLite with either ingress and on isolated Supabase with FastAPI. It exercised job recovery, stale-write rejection, private roles, source links, export and reopening. |
+| Concurrent jobs and docking | Docker handled 16 overlapping project reads with two independent document submissions, then assembled both reports. Each document preserved eight sourced measurements and denied the other workspace. A native macOS AutoDock Vina 1.2.7 run completed through the Python queue and produced a scoped CSV. A controlled driver fixture exercised cancellation. |
+| Docker and browser | All three app services reached healthy under both the default and rollback switches. The browser created and reopened a report, followed a graph point to `calibration.csv` line 2, and validated a structure through Ketcher and RDKit. A 390-pixel viewport kept the reopened report within the page width. |
 
-The synthetic parser benchmark matched 16 of 16 readings, exact numeric values and source locators, and handled all four expected missing values. The retrieval fixture found three relevant papers in the first three results, classified six of six study designs, and anchored all 13 tested claim passages. Python and Express produced the same ranking scores and the Python cache reused all seven local vectors on the second run. Graph digitization measured a mean absolute vertical error of 0.001674 °C on the 11-point NASA GISTEMP fixture. These scientific benchmarks made zero external calls and incurred zero provider cost. They measure fixture behavior.
+The hand-labeled extraction fixture matched all 16 numerical readings and source locators and all four expected missing values. The retrieval fixture found three relevant papers in the top three, classified all six study designs, and matched all 13 tested claim passages. The graph digitization benchmark recorded mean absolute vertical error of 0.001674 °C on the 11-point NASA GISTEMP fixture. The optional local CPU DECIMER installation matched exact InChIKeys for two synthetic structures and four published structures. The four published structures also matched in the separate manual crop check. These benchmarks used fixtures and made zero external AI calls. [Figure benchmarks and licensed fixtures](scientific-vision.md#reproduce-verification)
 
-A separate live provider check used only synthetic public text. The configured Gemini endpoint returned a complete text response in 5.6 seconds, reporting 15 input and 19 output tokens. The Europe PMC search timed out on its first two attempts and returned HTTP 200 within the shared deadline on the third. Multimodal provider request validation, error cases, and embedding reuse used transport fixtures. Live checks did not send uploaded or private documents.
+Provider compatibility used controlled responses. Live Gemini, SerpAPI and OAuth accounts were outside the release checks for this branch. The default Compose image includes the figure and graph workflow. DECIMER requires its separately configured recognition interpreter and approved model files. [Recognition setup](scientific-vision.md#cpu-first-setup)
 
 ### Local performance comparison
 
-`npm run verify:backend` compares the direct Express rollback path with the Python entry point using the same seeded SQLite data and requests. One macOS run sampled 48 warmed requests per route. Times are milliseconds. RSS is the sum of app processes after these calls and excludes the separately running scientific processor in either configuration.
+The earlier mixed-route smoke test reported 201 MiB for both hybrid app processes and 143 MiB for Express, with eight-way saved-record p95 of 3.79 ms and 2.22 ms respectively. The completion smoke test measured 170 vs 146 MiB and 3.33 vs 2.60 ms. These are independent runs across a mixed workload. The narrower benchmark below runs the checked-out code and `3b6d483` on the same machine and data.
 
-| Workload | Direct Express p50 / p95 | FastAPI p50 / p95 |
-| --- | ---: | ---: |
-| Health, serial | 1.48 / 1.55 | 1.55 / 1.63 |
-| Saved record, 8 concurrent | 1.86 / 2.22 | 3.41 / 3.79 |
-| Scientific query plan, 8 concurrent | 1.90 / 2.49 | 2.48 / 3.16 |
-| App RSS after the run | 143 MiB | 201 MiB including Express |
+`npm run benchmark:backend` runs direct Express, the archived `3b6d483` hybrid and the current hybrid. It alternates runtime order and samples 64 warmed loopback reads per concurrency level. RSS sums application processes after the test. The test excludes scientific workers, provider calls and network latency beyond loopback.
 
-The hybrid runtime uses more memory and local timings were higher in this run. These measurements exclude WAN latency, remote model generation, and the scientific subprocess. The backend tests separately verify bounded citation retries, no provider call for refused consent, and reuse of public embeddings within a project.
+| Saved-record workload | Direct Express | `3b6d483` hybrid | Current hybrid |
+| --- | ---: | ---: | ---: |
+| One concurrent read, p50 / p95 | 1.77 / 2.12 ms | 2.21 / 2.72 ms | 1.95 / 2.60 ms |
+| Eight concurrent reads, p50 / p95 | 2.24 / 2.80 ms | 3.80 / 4.48 ms | 3.03 / 4.62 ms |
+| Sixteen concurrent reads, p50 / p95 | 2.52 / 4.87 ms | 5.12 / 6.34 ms | 3.89 / 5.45 ms |
+| App RSS | 114 MiB | 164 MiB | 163 MiB |
 
-## Remaining JavaScript services
+Saved reads already skip the proxy. Reusing one read-only SQLite connection avoids opening a connection on every request. At sixteen concurrent reads, p95 fell from 6.34 ms to 5.45 ms. Eight-way p95 varied across runs. An earlier paired run moved from 4.84 ms to 3.74 ms at eight-way concurrency and from 6.07 ms to 5.51 ms at sixteen-way concurrency. The hybrid still uses more memory because both app processes remain resident. The benchmark found a 1–2 MiB hybrid RSS change on this workload.
 
-| Service | Reason it stays behind the compatibility boundary |
-| --- | --- |
-| Public AI task compiler, artifact and citation-ID validation | Public tasks have established schemas, consent, response recovery and citation rules. Python owns the actual provider connections and exact-passage validation. |
-| Paper aggregation, PubMed, Crossref, OpenAlex, arXiv, PubChem, ChEMBL and remaining providers | Existing metadata, permissions, source-specific fallback, deduplication and normalization stay in use. Python handles the discovery and JATS Europe PMC requests. |
-| Study screening, measurement normalization, methodology comparisons, limitations, gaps and hypotheses | Existing report logic uses Python ranking and the persisted source evidence. Its classification, uncertainty and proposal contracts are retained. |
-| Most scientific workers, report assembly and private files | Python owns molecule execution, leases and recovery. Express still manages job admission and executes document, report, figure and intelligence jobs through the verified scientific-service boundaries. |
-| Research watches, source verification, public PDFs, docking and native process orchestration | Current provider, process lifecycle and authorized-download contracts remain active. |
-| OAuth, Zotero, Mendeley, SerpAPI, MCP, credential vault and images | The compatibility implementation preserves the existing scope checks, credential encryption, redirects and connector handling. |
-| DOCX/PPTX exports and existing CSV/JSON paths | Express retains its Office builders. Browser exports continue using the existing shared formats. |
+Public AI, SerpAPI, and scientific and docking job polling now run directly in FastAPI. The scientific worker reads just the state needed for cancellation checks. Validated upload bundles and results still cross the private boundary for the retained scientific adapters, and each runtime has its own connection pools for the services it uses. The benchmarks support the SQLite read change. Measuring any gain from changing the remaining private transfers or connection pools would require a separate workload.
 
-Run one FastAPI and one compatibility instance against the shared records and filesystem. In-process request limits and cloud workspace write locks are scoped to an instance. Multi-instance deployments need shared controls and shared private file storage. The capability model is for existing personal research workspaces. Native passage matching confirms the returned quote is present in supplied text. Qualified interpretation and broader scientific accuracy still depend on the evidence and review.
+## Production readiness and remaining JavaScript
+
+One FastAPI instance and one private Express instance passed the local hybrid checks. Multi-instance deployments need shared request controls and shared private file storage. The JavaScript compatibility service is still required for the following operations.
+
+- Paper discovery and biomedical provider aggregation, source verification, public PDFs and research watches.
+- Document, figure, and analysis intake and execution adapters, scientific review mutations and private files.
+- Prepared docking input validation, the Vina driver and authorized docking downloads.
+- Zotero and Mendeley OAuth and sync, MCP, and explicit image generation.
+- DOCX and PPTX generation, including layout and linked content.
+
+React, Vite and browser-side export code continue using JavaScript independently of the backend. An Express-free deployment still needs verified parity on the retained routes. Hosted performance and scaling remain unverified.
 
 ## Rollback
 
-The verified pre-migration revision is `87690b7318b8ef2b7521801ce3a05a3bf3c2900a`. For a local runtime rollback, stop the Python launcher and use `npm run dev:legacy` or `npm run start:legacy` from this branch. Keep the same browser origin, `SUPABASE_*` settings and data directory. Clear any externally supplied private-bridge and Python-worker settings so standalone Express owns the existing jobs. Run the existing private scientific processor when using Scientific Report. Pending jobs reopen from their existing records; a stopped running job may need to reach lease expiry before it can be retried.
+For a targeted rollback, pass `SCRAPETX_PYTHON_AI=0`, `SCRAPETX_PYTHON_CONNECTIONS=0` or `SCRAPETX_PYTHON_DOCKING=0` as needed. To move all scientific job ownership back to Express, set both `SCRAPETX_PYTHON_SCIENCE=0` and `SCRAPETX_PYTHON_MOLECULES=0`. Restart both app services together when changing queue ownership. With Compose, pass the switches in its shell environment or in the file supplied with `--env-file`.
 
-For Docker rollback, stop the Compose stack without removing volumes. Build the root Dockerfile and mount the same volume at `/app/.data`. Preserve the origin, deployment configuration, and private scientific processor connection. No schema downgrade or data copy is required for this rollback. The older revision can also be built in a separate checkout while keeping the original worktree and database intact.
+For a full runtime rollback, stop the hybrid app and run `npm run dev:legacy` or `npm run start:legacy`. Clear any externally supplied private-bridge and Python queue variables. Keep the same browser origin, storage settings, scientific processor and data directory. Queued scientific jobs retain their records. A stopped worker may need its lease to expire. An interrupted Vina calculation requires a new run.
+
+For a container rollback, stop the Compose stack while retaining its volumes. Build the root Dockerfile and mount the same volume at `/app/.data`. Preserve the application origin and private processor connection. The data formats require no downgrade. `3b6d483` is the starting hybrid reference and `87690b7318b8ef2b7521801ce3a05a3bf3c2900a` is the pre-Python primary entry point.

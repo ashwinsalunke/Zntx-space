@@ -45,6 +45,8 @@ For a research program, first reproduce a known ligand pose and evaluate the pro
 
 ## Local smoke check
 
+With the Python backend, FastAPI owns the docking queue, status and cancellation. The existing input validator and pinned Vina process driver run in the private compatibility service. Both use the same local records and files. To exercise the Python path with an installed binary, run `BACKEND_TEST_PYTHON=1 DOCKING_VERIFY_BINARY=/path/to/vina npm run verify:scientific`.
+
 The bundled example was run with the actual native macOS ARM64 Vina binary using the official tutorial structures/box, seed `42`, exhaustiveness `8`, two threads and up to nine modes. The full generated poses and log are in ignored local development artifacts when the check is run. These are actual calculated results rather than fixture scores copied from the tutorial. The app's test suite also exercises parsing, input rejection, job state and workspace access; routine tests should not require an engine download or a costly docking run.
 
 A live app-API check also submitted the official example through `/api/docking/jobs`, waited for completion, downloaded all result artifacts, and confirmed that a different workspace receives 404. It returned four poses with a best predicted Vina score of −13.237 kcal/mol in about 15 seconds on the development Mac. This is an execution check, not scientific validation of a drug candidate. Automated UI tests cover the example, explicit run, polling, cancellation, downloads, library saving and the WebGL-unavailable fallback. Local browser use remained disabled during implementation, so interactive visual inspection of the 3D viewer is still pending.

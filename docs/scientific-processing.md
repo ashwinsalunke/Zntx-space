@@ -20,26 +20,26 @@ Open [Scientific Report on port 5173](http://127.0.0.1:5173/scientific-report). 
 
 ## Private deployment
 
-Expose the main FastAPI application to browsers through the configured HTTP origin. Run the processor on loopback, on the isolated container network as `scientific-service`, or at its existing authenticated HTTPS endpoint. Keep the application and compatibility service attached to the same durable volume. FastAPI processes molecule jobs and the compatibility service processes the other scientific jobs. The processor remains stateless. [Processor Dockerfile](../scientific-service/Dockerfile)
+Expose the main FastAPI application to browsers through the configured HTTP origin. Run the processor on loopback, on the isolated container network as `scientific-service`, or at its existing authenticated HTTPS endpoint. Keep both application services attached to the same durable volume. FastAPI owns scientific job state, report assembly, and molecule execution. It calls the private JavaScript adapters for document, figure, and analysis execution. The scientific processor remains stateless. [Processor Dockerfile](../scientific-service/Dockerfile)
 
 ```sh
 docker build -t scrapetx-science scientific-service
 ```
 
-On a container deployment, connect it to the Express container over the private network without publishing port 8787. Set a shared bearer secret through your platform’s secret manager and set the app URL appropriately. CPU, memory and process limits at the container level provide additional protection for native parsing. A small install can allocate two CPU cores and approximately 2.5 GiB of memory to the processor.
+For a container deployment, connect the two application services to the processor on the private network and keep port 8787 private. Set a shared bearer secret through your platform’s secret manager and configure the private service URL. CPU, memory and process limits at the container level provide additional protection for native parsing. A small install can allocate two CPU cores and approximately 2.5 GiB of memory to the processor.
 
 | Variable | Applies to | Purpose |
 | --- | --- | --- |
 | `SCIENTIFIC_SERVICE_URL` | FastAPI and Express | Origin for the processor. Allowed values include loopback HTTP, isolated Docker host `scientific-service`, and HTTPS origins. |
 | `SCIENTIFIC_SERVICE_TOKEN` | FastAPI, Express and processor | Shared random secret of 32–128 characters from `A–Z a–z 0–9 _ -`. |
-| `SCIENTIFIC_STORAGE` | Express | `sqlite` by default. Set `supabase` to store job state and results in Postgres. |
-| `SCIENTIFIC_DATA_DIR` | Express | Private absolute directory on a persistent volume. Defaults to `.data/scientific`. Original uploads are stored here in both storage modes. |
-| `SUPABASE_URL` | Express | Existing project origin. Required for Supabase scientific storage. |
-| `SCIENTIFIC_SUPABASE_SECRET_KEY` | Express | Optional server-only Supabase secret API key beginning with `sb_secret_`. Use only when scientific storage is `supabase`. |
-| `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY` | Express | Existing server settings. Scientific multimodal extraction uses the native Google adapter when configured, and its consent is scoped to each report. |
+| `SCIENTIFIC_STORAGE` | FastAPI and Express | `sqlite` by default. Set `supabase` to store job state and results in Postgres. |
+| `SCIENTIFIC_DATA_DIR` | FastAPI and Express | Private absolute directory on a persistent volume. Defaults to `.data/scientific`. Original uploads are stored here in both storage modes. |
+| `SUPABASE_URL` | FastAPI and Express | Existing project origin. Required for Supabase scientific storage. |
+| `SCIENTIFIC_SUPABASE_SECRET_KEY` | FastAPI and Express | Server-only Supabase secret API key beginning with `sb_secret_`. Used in `supabase` storage mode. |
+| `AI_PROVIDER`, `AI_MODEL`, `AI_API_KEY` | FastAPI and Express | Existing server settings. Scientific multimodal extraction uses the native Google adapter when configured and requires consent for each report that shares source content. |
 | `SCIENTIFIC_PYTHON` | Verification script | Optional absolute path to Python for the two-service integration test. Defaults to `scientific-service/.venv/bin/python`. |
 
-For Supabase scientific storage, apply the [scientific jobs migration](../supabase/migrations/20261203074735_scientific_processing_jobs.sql) after the original workspace migration. Keep the project’s current workspace settings. The new table grants access only to the server role. Express scopes reads and transitions by the existing browser workspace capability and validates project ownership when admitting work. Use a private secret in server configuration. [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
+For Supabase scientific storage, apply the [scientific jobs migration](../supabase/migrations/20261203074735_scientific_processing_jobs.sql) after the original workspace migration. The scientific tables grant access only to the server role. Both app services scope reads and job operations to the existing browser workspace capability and validate project ownership when admitting work. Use a private secret in server configuration. [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
 
 Back up the scientific job database or table and the matching originals directory together. Scientific records use this separate backup path. Originals and extracted text can contain private data. Restrict volume access and use your deployment’s encryption and retention settings. In a Supabase deployment, derived text and scientific results are stored in that configured project.
 
