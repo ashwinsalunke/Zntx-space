@@ -267,7 +267,8 @@ export function createBiomedicalRouter({
   });
 
   async function drugs(q) {
-    const endpoint = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/name/${encodeURIComponent(q)}/property/Title,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey,IUPACName/JSON`;
+    const identifier = /^[A-Z]{14}-[A-Z]{10}-[A-Z]$/.test(q) ? "inchikey" : "name";
+    const endpoint = `https://pubchem.ncbi.nlm.nih.gov/rest/pug/compound/${identifier}/${encodeURIComponent(q)}/property/Title,MolecularFormula,MolecularWeight,CanonicalSMILES,IsomericSMILES,InChIKey,IUPACName/JSON`;
     const data = await request("PubChem", endpoint, { empty404: true });
     if (!data) return envelope("drugs", q, [], 0);
     if (!Array.isArray(data.PropertyTable?.Properties))

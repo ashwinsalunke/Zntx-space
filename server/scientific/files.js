@@ -25,6 +25,7 @@ export function validateRaster(bytes, mediaType, maxPixels = 8_000_000) {
   const expected = mediaType === "image/png" ? "png" : mediaType === "image/jpeg" ? "jpg" : null;
   if (!metadata?.width || !metadata.height || expected !== metadata.type || metadata.width * metadata.height > maxPixels)
     throw scienceFailure("Supply a valid PNG or JPEG within the image size limit.", 415);
+  return { width: metadata.width, height: metadata.height };
 }
 
 function validateFile(name, data, available) {
@@ -56,8 +57,8 @@ export function scientificBundle(value) {
     files.push({ ...file, id: "file-" + (files.length + 1) });
   }
   const count = mediaType => files.filter(file => file.mediaType === mediaType).length;
-  if (!files.some(file => !file.mediaType.startsWith("image/")) || count("application/xml") > 1 || count("application/pdf") > 1)
-    throw scienceFailure("Include one article and its supplementary files, or a standalone dataset.");
+  if (count("application/xml") > 1 || count("application/pdf") > 1)
+    throw scienceFailure("Use one article with its supplementary files, or upload standalone figures or datasets.");
   const manifest = files.map(({ data: _data, ...entry }) => entry);
   return { files, manifest, size };
 }

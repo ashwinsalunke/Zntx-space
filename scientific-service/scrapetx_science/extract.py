@@ -9,11 +9,12 @@ from xml.etree.ElementTree import ParseError
 
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
-from PIL import Image, ImageOps
+from PIL import Image
 
 from . import limits as lim
 from .limits import ScienceError, clean
 from .measurements import extract_measurements
+from .figures import classify_figure, image_asset
 
 EXTENSIONS = {
     ".xml": "jats", ".jats": "jats", ".pdf": "pdf", ".csv": "csv", ".tsv": "csv",
@@ -132,17 +133,21 @@ class Extraction:
         figure = {
             "id": identifier, "label": clean(label, 180), "caption": clean(caption, 1200),
             "location": where, "graphic": clean(graphic, 180), "fileId": None,
+            "classification": classify_figure(label, caption),
         }
+        if number := CAPTION.fullmatch(figure["label"]):
+            figure["number"] = number[1]
         if image is not None:
-            image = ImageOps.exif_transpose(image).convert("RGB")
-            image.thumbnail((850, 850))
-            buffer = io.BytesIO()
-            image.save(buffer, "PNG")
-            content = buffer.getvalue()
-            if self.image_bytes + len(content) <= lim.MAX_IMAGE_BYTES:
-                self.assets[identifier] = {"mediaType": "image/png", "data": base64.b64encode(content).decode("ascii")}
-                self.image_bytes += len(content)
+            asset = None
+            try:
+                asset = image_asset(image, 1050)
+            except ScienceError:
+                pass
+            if asset and self.image_bytes + len(asset["data"]) <= (lim.MAX_IMAGE_BYTES * 4 // 3):
+                self.assets[identifier] = asset
+                self.image_bytes += len(asset["data"])
                 figure["fileId"] = identifier
+                figure["imageDigest"] = asset["sha256"]
             else:
                 self.warn("Some figure previews exceeded the image budget. Their source locations are retained.")
         self.figures.append(figure)
@@ -360,10 +365,8 @@ def extract_bundle(payload):
     groups = {kind: [file for file in files if file["kind"] == kind] for kind in set(EXTENSIONS.values())}
     if len(groups["jats"]) > 1 or len(groups["pdf"]) > 1:
         raise ScienceError("Process one article at a time. An alternate PDF and supplementary files may accompany its JATS XML.")
-    if not (groups["jats"] or groups["pdf"] or groups["csv"]):
-        raise ScienceError("Include one full-text JATS XML, PDF, CSV or TSV file.")
     extraction = Extraction()
-    primary = (groups["jats"] or groups["pdf"] or groups["csv"])[0]
+    primary = (groups["jats"] or groups["pdf"] or groups["csv"] or groups["image"])[0]
     for file in groups["csv"]:
         dataset(file, extraction)
     if primary["kind"] == "jats":
@@ -374,6 +377,12 @@ def extract_bundle(payload):
         source = pdf_document(primary, extraction)
     else:
         source = {"title": primary["name"], "doi": "", "pmcid": "", "licenseUrl": ""}
+    # Preserve attached graphics unmatched by JATS and allow standalone image bundles.
+    linked = {figure["location"].get("graphicSource", {}).get("fileId") for figure in extraction.figures}
+    for file in groups["image"]:
+        if file["id"] not in linked:
+            with Image.open(io.BytesIO(file["raw"])) as image:
+                extraction.figure(file["name"], "", location(file), image)
     measurements, truncated = extract_measurements(extraction.tables)
     if truncated:
         extraction.warn("Only the first 300 candidate measurements are shown.")

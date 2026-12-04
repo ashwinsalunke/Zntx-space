@@ -149,6 +149,48 @@ try {
   const study = analysis.result.studies[0];
   const reviewPath = "/api/scientific/jobs/" + analysis.id + "/screening/" + study.id;
   await call("PATCH", reviewPath, { decision: "review", reason: "Confirm synthetic report provenance" });
+  const figureUpload = await call("POST", "/api/scientific/documents", {
+    authorized: true, files: [{
+      name: "methylxanthines-2016-fig1.png",
+      data: (await readFile(join(root, "fixtures", "scientific", "vision", "methylxanthines-2016-fig1.png"))).toString("base64"),
+    }],
+  }, { "Content-Type": SCIENCE_UPLOAD_TYPE });
+  const figureDoc = await completed(figureUpload.id);
+  const vectorPdf = await completed((await call("POST", "/api/scientific/documents", {
+    authorized: true, files: [{
+      name: "synthetic-calibration.pdf",
+      data: (await readFile(join(root, "fixtures", "scientific", "vision", "synthetic-calibration.pdf"))).toString("base64"),
+    }],
+  }, { "Content-Type": SCIENCE_UPLOAD_TYPE })).id);
+  const figureReport = await completed((await call("POST", "/api/scientific/reports", {
+    title: "Figure source verification", documentIds: [figureDoc.id, vectorPdf.id],
+  })).id);
+  const path = "/api/scientific/jobs/" + figureReport.id + "/figures";
+  const figure = await completed((await call("POST", path, {
+    documentId: figureDoc.id, figureId: figureDoc.result.figures[0].id, classification: "multi-compound",
+  })).id);
+  const draft = await call("PATCH", "/api/scientific/jobs/" + figure.id + "/structures", {
+    revision: figure.revision, label: "Caffeine", smiles: "Cn1c(=O)c2c(ncn2C)n(C)c1=O", status: "human-verified",
+    confirmSource: true, attach: true,
+  });
+  assert.equal(draft.result.structures[0].molecule.inchiKey, "RYYVLZVUVIJVGH-UHFFFAOYSA-N");
+  assert.ok(figure.result.source.location.sha256 && figure.result.source.imageDigest);
+  const linked = (await call("GET", path)).jobs[0];
+  assert.equal(linked.attachments[0].label, "Caffeine");
+  assert.equal(linked.source.imageDigest, figure.result.source.imageDigest);
+  const graph = await completed((await call("POST", path, {
+    documentId: vectorPdf.id, figureId: vectorPdf.result.figures[0].id, classification: "line-graph",
+    fileId: vectorPdf.files[0].id, page: 1, region: [0, 0, 1, 1],
+  })).id);
+  const estimates = await call("PATCH", "/api/scientific/jobs/" + graph.id + "/digitizations", {
+    revision: graph.revision, axes: {
+      x: { scale: "linear", unit: "s", anchors: [{ x: .15, y: 235 / 300, value: 0 }, { x: .85, y: 235 / 300, value: 10 }] },
+      y: { scale: "log", unit: "AU", anchors: [{ x: .15, y: 235 / 300, value: 1 }, { x: .15, y: 55 / 300, value: 100 }] },
+    }, series: [{ name: "Calibration geometry fixture", points: [{ x: .5, y: 145 / 300 }] }],
+  });
+  assert.equal(estimates.result.digitizations[0].series[0].points[0].y, 10);
+  assert.equal(estimates.result.digitizations[0].kind, "digitized-estimate");
+  assert.equal((await call("GET", "/api/scientific/jobs/" + figureReport.id)).result.measurements.length, 0);
   await stop(apiProcess);
   let interruptedJob, leasedJob, cloudStore;
   if (cloud) {
@@ -194,6 +236,7 @@ try {
   assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
   assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
   assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
+  assert.ok((await call("GET", path)).jobs.some(job => job.attachments[0]?.label === "Caffeine"));
   if (interruptedJob) {
     await eventually(async () => (await call("GET", "/api/scientific/jobs/" + interruptedJob)).stage === "Interrupted", "The expired PostgreSQL lease did not recover.");
     await call("POST", "/api/scientific/jobs/" + interruptedJob + "/retry", {});
@@ -211,6 +254,7 @@ try {
   assert.equal((await fetch(origin + "/api/scientific/jobs/" + document.id, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } })).status, 404);
   console.log("PASS (" + (cloud ? "isolated Supabase/PostgREST" : "SQLite") + "): authenticated FastAPI, JATS/supplements, CSV provenance, project isolation, deduplication, RDKit and report reopen.");
   console.log("PASS: report-linked analysis, source-backed measurements, screening decision persistence and reopening.");
+  console.log("PASS: source-linked figure jobs, RDKit structure review, report attachment, and separate graph estimates.");
   if (cloud) console.log("PASS: browser-role denial, workspace-scoped cancellation, stale-write rejection and PostgreSQL lease recovery with a retry.");
   if (cloud) console.log("PASS: pgvector write, cache read, cosine RPC and project scope through PostgREST.");
 } finally {

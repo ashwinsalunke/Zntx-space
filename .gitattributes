@@ -1,2 +1,4 @@
 # Keep the official fixed-width molecular fixtures byte-for-byte, including padding.
 fixtures/docking/*.pdbqt -whitespace
+# Preserve the fixed-width cross-reference records in vector PDF fixtures.
+fixtures/scientific/vision/*.pdf binary

@@ -295,6 +295,79 @@ test("scientific PostgREST only uses the server key with explicit ownership and 
   assert.equal(JSON.parse(requests[1][1].body).revision, 8);
 });
 
+test("figure jobs keep recognition provisional, isolate revisions, and attach only reviewed chemistry", async () => {
+  const stats = {
+    formula: "C2H6O", canonicalSmiles: "CCO", connectivitySmiles: "CCO", isomericSmiles: "CCO",
+    inchiKey: "LFQSCWFLJHTTHZ-UHFFFAOYSA-N", inchi: "InChI=1S/C2H6O/c1-2-3/h3H,2H2,1H3",
+    svg: "<svg></svg>", molfile: "\nEthanol\nM  END\n", properties: [], functionalGroups: [],
+    stereochemistry: { specified: 0, unassigned: 0 }, fragments: 1,
+  };
+  let waitUntilCancelled = false;
+  let lateResult;
+  let startedModel;
+  const entered = new Promise(resolve => { startedModel = resolve; });
+  const processor = {
+    configured: true,
+    extract: async files => {
+      const result = extracted(files);
+      result.figures[0].caption = "Figure 1 shows the chemical structure of ethanol.";
+      result.figures[0].classification = { kind: "chemical-structure", method: "caption-rule" };
+      return result;
+    },
+    molecule: async () => stats,
+    compareMolecules: async () => ({ similarity: .75, method: "Fixture" }),
+    async recognizeFigure() {
+      if (waitUntilCancelled) return new Promise(resolve => { lateResult = resolve; startedModel(); });
+      return { engine: "Fixture DECIMER", imageDigest: sha256(Buffer.from(PNG, "base64")),
+        candidates: [{ bounds: [0, 0, 1, 1], smiles: "CCO", meanTokenConfidence: .98 }] };
+    },
+  };
+  let calls = 0;
+  const ai = { configured: true, signature: "verified-native", async generate(context) {
+    calls++;
+    assert.equal(context.figureLayout, true);
+    return { layout: "chemical-structure", excerpts: [{ sourceKey: "T1", quote: "chemical structure of ethanol." }], limitations: [] };
+  } };
+  await withScientific({ processor, ai, lookupDrugs: async () => ({ results: [{ cid: 702, inchiKey: stats.inchiKey, name: "Ethanol" }] }) },
+    async ({ post, request, wait }) => {
+      const doc = await wait((await post("/documents", upload)).data.id);
+      const report = await wait((await post("/reports", { documentIds: [doc.id] })).data.id);
+      const parent = "/jobs/" + report.id + "/figures";
+      const initial = { documentId: doc.id, figureId: "figure-1", mode: "recognize" };
+      assert.equal((await post(parent, initial, { project: "research-b" })).status, 404);
+      assert.equal((await post(parent, { ...initial, mode: "interpret" })).status, 403);
+      assert.equal(calls, 0);
+      const job = await wait((await post(parent, initial)).data.id);
+      assert.equal(job.result.candidates[0].verification, "needs-review");
+      assert.equal(job.reportId, report.id);
+      assert.equal((await request(parent)).data.jobs[0].attachments.length, 0);
+      assert.equal((await request("/jobs/" + job.id + "/files/vision-original", { token: other })).status, 404);
+      const path = "/jobs/" + job.id + "/structures";
+      const review = { revision: job.revision, structureId: "region-1", smiles: "CCO", status: "human-verified", attach: true };
+      assert.equal((await request(path, { method: "PATCH", data: review })).status, 400);
+      const checked = await request(path, { method: "PATCH", data: { ...review, confirmSource: true, lookup: true } });
+      assert.equal(checked.status, 200);
+      assert.equal(checked.data.result.structures[0].registry.records[0].cid, "702");
+      assert.equal((await request(parent)).data.jobs[0].attachments[0].verification, "human-verified");
+      assert.equal((await request(path, { method: "PATCH", data: { ...review, confirmSource: true } })).status, 409);
+      const sdf = await request("/jobs/" + job.id + "/files/structure-region-1.sdf", { binary: true });
+      assert.match(sdf.data.toString(), /\$\$\$\$/);
+      assert.match(sdf.data.toString(), /SCRAPETX_FIGURE_SHA256>\n[a-f0-9]{64}/);
+      assert.match(sdf.data.toString(), /SCRAPETX_VERIFICATION>\nhuman-verified/);
+      const interpreted = await wait((await post(parent, { ...initial, mode: "interpret", shareWithAi: true })).data.id);
+      assert.equal(interpreted.result.interpretation.passages[0].quote, "chemical structure of ethanol.");
+      assert.equal(calls, 1);
+      waitUntilCancelled = true;
+      const cancellable = await post(parent, { ...initial, fresh: "cancelled-fixture" });
+      await entered;
+      const id = cancellable.data.id;
+      assert.equal((await post("/jobs/" + id + "/cancel", {})).data.status, "cancelled");
+      lateResult({ engine: "Fixture", imageDigest: job.result.source.imageDigest, candidates: [] });
+      await delay(45);
+      assert.equal((await request("/jobs/" + id)).data.status, "cancelled");
+    });
+});
+
 test("report-linked intelligence records screening, exact evidence and metered public embeddings", async () => {
   const processor = { configured: true, extract: async files => extracted(files) };
   const title = "Optical measurement outcomes in a prospective cohort of adult volunteers";

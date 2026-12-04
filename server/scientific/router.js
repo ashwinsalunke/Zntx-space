@@ -14,6 +14,10 @@ import { createScientificStore, scienceFailure } from "./store.js";
 import { buildIntelligencePlan, intelligenceText } from "./intelligence/plan.js";
 import { createIntelligenceEngine } from "./intelligence/engine.js";
 import { createIntelligenceVectors } from "./intelligence/vectors.js";
+import {
+  ORIGINAL_FIGURE_ASSET, acquireFigure, figureOptions, figureSelection, identifyStructure, inspectStructure,
+  processFigure, saveDigitization, structureSdf,
+} from "./vision.js";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const JOB_ID = /^[a-f0-9]{64}$/;
@@ -62,6 +66,10 @@ function serialJob(row, detail = false) {
     files: row.input.files || [],
     documentIds: row.input.documentIds || [], moleculeIds: row.input.moleculeIds || [], aiMode: row.input.aiMode || "off",
     ...(row.kind === "analysis" ? { reportId: row.parent_id, semanticMode: row.input.semanticMode } : {}),
+    ...(row.kind === "figure" ? {
+      reportId: row.parent_id, figureMode: row.input.options.mode, selection: row.input.selection,
+      sourceDocumentId: row.input.documentId, revision: row.revision,
+    } : {}),
     usage: row.usage_log || [],
   };
 }
@@ -143,6 +151,11 @@ export function createScientificRouter({
     async execute(row, context) {
       if (row.kind === "report") return assemble(row, store, ai, context);
       if (row.kind === "analysis") return analyze(row, context);
+      if (row.kind === "figure") {
+        const [report] = await reportInputs(store, row.workspace_hash, row.project_id, [row.parent_id], "report");
+        const doc = await documentForReport(report, row.input.documentId);
+        return processFigure({ job: row, doc, processor, files, ai, context });
+      }
       if (row.kind === "molecule") return calculate(row, processor, lookupDrugs, context);
       await context.progress(20, "Reading and validating the original files");
       const input = await files.load(row);
@@ -167,6 +180,12 @@ export function createScientificRouter({
     if (project && !isResearchProject(await readProject(token, project)))
       throw scienceFailure("Choose a project in your workspace.", 404);
   }
+  async function documentForReport(report, id) {
+    if (!report.result.documentIds.includes(id))
+      throw scienceFailure("Choose a source attached to this report.", 404);
+    const [doc] = await reportInputs(store, report.workspace_hash, report.project_id, [id], "document");
+    return doc;
+  }
   async function owned(req) {
     if (!JOB_ID.test(req.params.id || "")) throw scienceFailure("Invalid scientific job identifier.");
     const job = await store.get(req.science.owner, req.params.id);
@@ -188,6 +207,7 @@ export function createScientificRouter({
       features: { jats: !!service?.jats, datasets: !!service?.datasets, pdf: !!service?.pdf, rdkit: !!service?.rdkit, ai: ai.configured },
       storage: store.mode, maxBytes: SCIENCE_FILE_BYTES, maxFiles: SCIENCE_MAX_FILES,
       intelligence: { local: processor.configured, publicSearch: typeof findPapers === "function", embeddings: embedder.configured },
+      figureIntelligence: { regions: !!service?.figureRegions, recognition: !!service?.chemicalRecognition, interpretation: ai.configured },
     });
   });
 
@@ -216,11 +236,12 @@ export function createScientificRouter({
     }
     const bundle = scientificBundle(incoming);
     const primary = bundle.manifest.find(file => file.mediaType === "application/xml")
-      || bundle.manifest.find(file => file.mediaType === "application/pdf") || bundle.manifest[0];
+      || bundle.manifest.find(file => file.mediaType === "application/pdf")
+      || bundle.manifest.find(file => !file.mediaType.startsWith("image/")) || bundle.manifest[0];
     const digest = bundle.manifest.map(file => [
       file.sha256, file.mediaType, bundle.manifest.length > 1 ? file.name : "",
     ]);
-    const row = jobRow(req.science, "document", primary.name, { files: bundle.manifest, pmcid }, [pmcid, digest], bundle.size);
+    const row = jobRow(req.science, "document", primary.name, { files: bundle.manifest, pmcid }, ["figure-metadata-1", pmcid, digest], bundle.size);
     sendJob(res, await jobs.submit(row, () => files.save(row, bundle.files)));
   });
 
@@ -277,7 +298,7 @@ export function createScientificRouter({
   router.get("/jobs/:id/intelligence", async (req, res) => {
     const report = await parentReport(req);
     const rows = await store.children(req.science.owner, req.science.project, report.id);
-    res.json({ jobs: rows.map(row => serialJob(row)) });
+    res.json({ jobs: rows.filter(row => row.kind === "analysis").map(row => serialJob(row)) });
   });
 
   router.post("/jobs/:id/intelligence", intelligenceJson, async (req, res) => {
@@ -346,6 +367,149 @@ export function createScientificRouter({
     });
   });
 
+  router.get("/jobs/:id/figures", async (req, res) => {
+    const report = await parentReport(req);
+    const rows = await store.figures(req.science.owner, req.science.project, report.id);
+    res.json({ jobs: rows.map(row => ({
+      ...serialJob(row), source: row.source || null, attachments: row.attachments || [],
+    })) });
+  });
+
+  router.post("/jobs/:id/figure-preview", intelligenceJson, async (req, res) => {
+    requireService();
+    const report = await parentReport(req);
+    const body = req.body || {};
+    const doc = await documentForReport(report, body.documentId);
+    const selection = figureSelection(doc, body, true);
+    const cancel = new AbortController();
+    res.once("close", () => cancel.abort());
+    const preview = await acquireFigure(doc, selection, processor, files, cancel.signal);
+    res.set("X-Figure-Page-Count", String(preview.pageCount));
+    res.type("image/png").send(preview.details.bytes);
+  });
+
+  router.post("/jobs/:id/figures", intelligenceJson, async (req, res) => {
+    requireService();
+    const report = await parentReport(req);
+    const body = req.body || {};
+    const doc = await documentForReport(report, body.documentId);
+    const selection = figureSelection(doc, body);
+    const options = figureOptions(body);
+    const fresh = field(body.fresh, 64);
+    if (fresh && !/^[a-zA-Z0-9-]+$/.test(fresh)) throw scienceFailure("Invalid figure run identifier.");
+    if (options.mode === "interpret" && body.shareWithAi !== true)
+      throw scienceFailure("Authorize sending the selected figure, caption and linked source excerpts to the external AI provider.", 403);
+    if (options.mode === "interpret" && !ai.configured)
+      throw scienceFailure("Figure interpretation requires the native AI connection.", 503);
+    const consent = options.mode === "interpret" ? { provider: "google", signature: ai.signature, at: new Date().toISOString() } : null;
+    const job = jobRow(req.science, "figure", "Scientific figure",
+      { documentId: doc.id, selection, options, consent }, ["vision-1", report.id, doc.id, selection, options, consent?.signature, fresh]);
+    sendJob(res, await jobs.submit({ ...job, parent_id: report.id }));
+  });
+
+  async function editableFigure(req) {
+    const job = await owned(req);
+    if (job.kind !== "figure" || job.status !== "completed" || job.project_id !== req.science.project)
+      throw scienceFailure("Open a completed figure in the selected project.", 404);
+    await confirmProject(req);
+    return job;
+  }
+
+  function requireFigureRevision(body, row) {
+    if (!Number.isInteger(body.revision) || body.revision !== row.revision)
+      throw scienceFailure("The figure was updated. Reload its latest revision and retry.", 409);
+  }
+
+  router.patch("/jobs/:id/structures", intelligenceJson, async (req, res) => {
+    requireService();
+    const job = await editableFigure(req);
+    const body = req.body || {};
+    requireFigureRevision(body, job);
+    const { status } = body;
+    const current = job.result.structures.find(item => item.id === body.structureId);
+    const candidate = job.result.candidates.find(item => item.id === body.structureId);
+    if (!["needs-review", "human-verified", "rejected"].includes(status)
+        || (body.structureId && !current && !candidate) || (status === "rejected" && !current)
+        || (status === "human-verified" && body.confirmSource !== true))
+      throw scienceFailure("Choose a structure revision and confirm any source match explicitly.");
+    if (status === "human-verified" && job.result.restrictions)
+      throw scienceFailure(job.result.restrictions, 422);
+    const cancelled = new AbortController();
+    res.once("close", () => cancelled.abort());
+    const smiles = status === "rejected" ? current.inputSmiles : body.smiles;
+    const molecule = status === "rejected" ? null : await inspectStructure(processor, smiles, cancelled.signal);
+    if (status === "human-verified" && molecule.stereochemistry?.unassigned && body.confirmUnassigned !== true)
+      throw scienceFailure("Confirm that the source leaves these stereochemical assignments unspecified.", 422);
+    const registry = body.lookup === true && molecule && lookupDrugs
+      ? await identifyStructure(lookupDrugs, molecule)
+      : (current && current.inputSmiles === smiles ? current.registry : null);
+    const remarks = field(body.note, 500);
+    const label = field(body.label, 120, current?.label || candidate?.label || "Reviewed structure");
+    const next = await jobs.transition(req.science.owner, job.id, async row => {
+      requireFigureRevision(body, row);
+      const { structures, assets } = row.result;
+      if (!current && structures.length >= 12) throw scienceFailure("This figure has reached its structure limit.", 409);
+      if ((current?.reviews.length || 0) >= 24) throw scienceFailure("This structure has reached its review history limit.", 409);
+      const id = current?.id || candidate?.id || "editor-" + sha256(JSON.stringify([row.id, row.revision, smiles])).slice(0, 16);
+      const assetId = "structure-" + id;
+      const { svg, molfile, ...details } = molecule || {};
+      const shape = molecule ? details : current.molecule;
+      const published = status === "human-verified" && body.attach === true;
+      const revision = {
+        at: new Date().toISOString(), status, inputSmiles: smiles, isomericSmiles: shape.isomericSmiles,
+        inchiKey: shape.inchiKey, note: remarks, attached: published,
+      };
+      const revisionItem = {
+        id, label, bounds: current?.bounds || candidate?.bounds || null, inputSmiles: smiles, molecule: shape, registry,
+        verification: status, attached: published, reviews: [...(current?.reviews || []), revision],
+      };
+      const updated = [...structures.filter(item => item.id !== id), revisionItem];
+      return { result: {
+        ...row.result, structures: updated,
+        assets: molecule ? { ...assets, [assetId]: { svg, molfile } } : assets,
+        attachments: updated.filter(item => item.attached && item.verification === "human-verified").map(item => ({
+          id: item.id, label: item.label, isomericSmiles: item.molecule.isomericSmiles, inchiKey: item.molecule.inchiKey,
+          formula: item.molecule.formula, verification: item.verification, bounds: item.bounds,
+          reviewedAt: item.reviews.at(-1)?.at || null,
+        })),
+      } };
+    });
+    res.json(serialJob(next, true));
+  });
+
+  router.post("/jobs/:id/structure-comparison", intelligenceJson, async (req, res) => {
+    requireService();
+    const job = await editableFigure(req);
+    const body = req.body || {};
+    const structure = job.result.structures.find(item => item.id === body.structureId);
+    if (!structure || typeof body.comparisonSmiles !== "string" || body.comparisonSmiles.length > 1200)
+      throw scienceFailure("Select a reviewed structure and supply a comparison SMILES.");
+    const cancel = new AbortController();
+    res.once("close", () => cancel.abort());
+    const result = await processor.compareMolecules(structure.molecule.isomericSmiles, body.comparisonSmiles, cancel.signal);
+    if (!Number.isFinite(result.similarity) || result.similarity < 0 || result.similarity > 1)
+      throw scienceFailure("The structure comparison did not return a valid similarity.", 502);
+    res.json({ ...result, evidence: job.result.source, structureId: structure.id });
+  });
+
+  router.patch("/jobs/:id/digitizations", express.json({ limit: "96kb", inflate: false }), async (req, res) => {
+    const job = await editableFigure(req);
+    const body = req.body || {};
+    requireFigureRevision(body, job);
+    const permitted = ["line-graph", "scatter-plot"];
+    if (!permitted.includes(job.result.classification.kind))
+      throw scienceFailure("Select a line graph or scatter plot for numerical digitization.", 422);
+    const estimate = saveDigitization(body, job.result.source);
+    const saved = await jobs.transition(req.science.owner, job.id, row => {
+      requireFigureRevision(body, row);
+      const records = row.result.digitizations;
+      if (records.length >= 8) throw scienceFailure("This figure has reached its digitization history limit.", 409);
+      const version = { ...estimate, revision: row.revision + 1, at: new Date().toISOString() };
+      return { result: { ...row.result, digitizations: [...records, version] } };
+    });
+    res.json(serialJob(saved, true));
+  });
+
   router.get("/jobs", async (req, res) => {
     await confirmProject(req);
     const rows = await store.list(req.science.owner, req.science.project);
@@ -358,7 +522,8 @@ export function createScientificRouter({
   });
   router.post("/jobs/:id/retry", async (req, res) => {
     const before = await owned(req);
-    if (((before.input.aiMode && before.input.aiMode !== "off") || before.input.semanticMode === "public-metadata") && req.body?.shareWithAi !== true)
+    if (((before.input.aiMode && before.input.aiMode !== "off") || before.input.semanticMode === "public-metadata"
+        || before.input.options?.mode === "interpret") && req.body?.shareWithAi !== true)
       throw scienceFailure("Confirm the same AI sharing permission before retrying this report.", 403);
     res.json(serialJob(await jobs.retry(req.science.owner, before.id)));
   });
@@ -397,6 +562,19 @@ export function createScientificRouter({
     }
     if (row.kind === "molecule" && req.params.fileId === "structure" && row.result?.svg)
       return res.type("image/svg+xml").send(row.result.svg);
+    if (row.kind === "figure" && req.params.fileId === ORIGINAL_FIGURE_ASSET && asset?.mediaType === "image/png")
+      return res.type("image/png").send(decodeScientificBytes(asset.data, 1024 * 1024));
+    if (row.kind === "figure" && req.params.fileId.startsWith("structure-")) {
+      const extension = req.params.fileId.match(/\.(mol|sdf)$/)?.[1];
+      const assetId = req.params.fileId.replace(/\.(mol|sdf)$/, "");
+      const shape = row.result?.assets?.[assetId];
+      if (extension && shape?.molfile) {
+        const structure = row.result.structures.find(item => "structure-" + item.id === assetId);
+        return res.attachment("structure." + extension).type(extension === "mol" ? "chemical/x-mdl-molfile" : "chemical/x-mdl-sdfile")
+          .send(extension === "sdf" ? structureSdf(shape.molfile, row.result.source, structure) : shape.molfile);
+      }
+      if (!extension && shape?.svg) return res.type("image/svg+xml").send(shape.svg);
+    }
     if (req.params.fileId.startsWith("figure-") && asset?.mediaType === "image/png")
       return res.type("image/png").send(decodeScientificBytes(asset.data, 1024 * 1024));
     throw scienceFailure("This scientific file is unavailable in your workspace.", 404);
