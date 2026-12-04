@@ -26,6 +26,8 @@ Open [the workspace](http://127.0.0.1:5173). Vite sends API requests to FastAPI 
 
 For a built server, run `npm run build` and `npm start`, then open port 5180. The backend guide covers Docker, Supabase, API ownership, and direct Express rollback. [Python backend guide](docs/python-backend.md)
 
+Phase 4 builds on FastAPI as the primary backend and Express as the private compatibility service. Implement new scientific algorithms in Python. [Architecture and readiness report](docs/python-architecture-stabilization.md)
+
 **Scientific Report** processes authorized JATS XML, PDFs and supplementary datasets using a private Python service. It retains source locations for extracted values and figures, provides RDKit calculations and builds interactive graphs from selected evidence. See the [scientific processing setup and verification guide](docs/scientific-processing.md).
 
 ## Research tools

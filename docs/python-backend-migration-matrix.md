@@ -2,6 +2,8 @@
 
 The migration continues from `3b6d483` on `codex/python-backend-migration`. The public entry point is FastAPI. Express and the scientific processor run privately. The React source, workspace capability, database and vault formats, persisted job IDs, and current browser routes use the existing contracts.
 
+This matrix records the cutover. FastAPI and the private Express service are the supported Phase 4 development baseline. [Current architecture audit](python-architecture-stabilization.md)
+
 | Capability | Current owner | Verification and remaining dependency |
 | --- | --- | --- |
 | HTTP ingress, workspace records, project association | FastAPI | Verified existing SQLite rows, equivalent API responses, cross-workspace denial, project attachment, and reopening across both runtimes. Existing workspace PostgREST and row-level security also passed on isolated Supabase. |
@@ -18,6 +20,6 @@ The migration continues from `3b6d483` on `codex/python-backend-migration`. The 
 
 - The four existing Supabase migrations and all local SQLite databases are still used. Python and Express share the scientific volume and vault. PostgREST retains the existing workspace capabilities, server-only scientific tables, and scoped pgvector RPC. [Storage and setup](python-backend.md#database-and-storage)
 - One FastAPI instance owns scientific leases and the docking queue. Node still accesses its original records for retained operations. The public gateway and private processor keep their existing boundaries. [Deployment and rollback](python-backend.md#rollback)
-- The hybrid configuration passed local verification. Removing Express requires equivalent document, figure, and analysis adapters, docking input and driver handling, outstanding source and OAuth integrations, and Office export verification. Hosted verification and release remain pending approval.
+- The hybrid configuration passed local verification. The retained JavaScript services continue to own their current responsibilities. Hosted verification and release remain pending approval.
 
 See the [verification and performance results](python-backend.md#verification) for test counts, benchmark methodology, and limits.

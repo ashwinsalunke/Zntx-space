@@ -1,6 +1,6 @@
 # Python backend
 
-FastAPI serves the React build and `/api`. It owns workspace records, public AI tasks, scientific job state, report assembly, docking scheduling, and SerpAPI connections. Private Express handles the retained endpoints and execution adapters. The scientific processor runs separately with the existing parsing, RDKit, and figure interfaces. [Migration matrix](python-backend-migration-matrix.md)
+FastAPI serves the React build and `/api`. It owns workspace records, public AI tasks, scientific job state, report assembly, docking scheduling, and SerpAPI connections. Private Express handles the retained endpoints and execution adapters. The scientific processor runs separately with the existing parsing, RDKit, and figure interfaces. New scientific algorithms belong in Python. [Phase 4 architecture and readiness report](python-architecture-stabilization.md) · [Migration matrix](python-backend-migration-matrix.md)
 
 ## API ownership
 
@@ -17,7 +17,7 @@ FastAPI serves the React build and `/api`. It owns workspace records, public AI 
 | `GET /api/connections/status`, `POST/DELETE /api/connections/serpapi`, `GET /api/google-search/search` | FastAPI uses the existing workspace credential vault and SerpAPI request and result formats. |
 | Remaining `/api/*` | The gateway preserves the existing browser contract through Express, including streamed downloads, cookies and OAuth redirects. |
 
-Private Python endpoints under `/internal/v1` use bearer authentication and bounded JSON. The compatibility adapters submit validated scientific jobs and post usage receipts on that boundary. Python calls the authenticated Express worker for document, figure, and analysis execution and consumes its bounded progress stream. For docking, the private adapter starts Vina only for a staged run claimed by the queue. Express also uses the Python Europe PMC transport for multi-source search and authorized JATS retrieval. Public OpenAPI and interactive documentation are disabled.
+Private Python endpoints under `/internal/v1` use bearer authentication and bounded JSON. The compatibility adapters submit validated scientific jobs and post usage receipts on that boundary. Python waits for the authenticated Express worker before claiming delegated jobs. Express accepts one execution per scientific attempt, and Python consumes its bounded progress stream. For docking, the private adapter starts Vina once for a staged run claimed by the queue. Express also uses the Python Europe PMC transport for multi-source search and authorized JATS retrieval. Public OpenAPI and interactive documentation are disabled.
 
 ## Local development
 
@@ -25,6 +25,7 @@ Private Python endpoints under `/internal/v1` use bearer authentication and boun
 npm ci
 test -e .env.local || cp .env.example .env.local
 python3.13 -m venv backend/.venv
+backend/.venv/bin/python -m pip install --upgrade pip
 backend/.venv/bin/pip install -r backend/requirements.txt
 npm run dev
 ```
@@ -35,6 +36,7 @@ For Scientific Report and RDKit without Docker, install the optional scientific 
 
 ```sh
 python3.13 -m venv scientific-service/.venv
+scientific-service/.venv/bin/python -m pip install --upgrade pip
 scientific-service/.venv/bin/pip install -r scientific-service/requirements-full.txt
 SCRAPETX_RUN_SCIENCE=1 npm run dev
 ```
@@ -85,6 +87,8 @@ Python reads existing workspace records from `.data/zntx.db`. The scientific dat
 This branch requires no new SQL. New installations apply the repository's four existing migrations in timestamp order. The verification used a disposable local Supabase stack with the vector extension and scoped vector RPC. [Workspace records](../supabase/migrations/20261016095044_research_workspaces.sql) · [Scientific jobs](../supabase/migrations/20261203074735_scientific_processing_jobs.sql) · [Vectors and research intelligence](../supabase/migrations/20261203132627_scientific_research_intelligence.sql) · [Figures](../supabase/migrations/20261203150947_scientific_figure_intelligence.sql)
 
 ## Verification
+
+The commands below reproduce the migration checks. The [architecture stabilization report](python-architecture-stabilization.md) records the current test and security results.
 
 ```sh
 npm test
@@ -142,7 +146,7 @@ One FastAPI instance and one private Express instance passed the local hybrid ch
 - Zotero and Mendeley OAuth and sync, MCP, and explicit image generation.
 - DOCX and PPTX generation, including layout and linked content.
 
-React, Vite and browser-side export code continue using JavaScript independently of the backend. An Express-free deployment still needs verified parity on the retained routes. Hosted performance and scaling remain unverified.
+React, Vite and browser-side export code continue using JavaScript independently of the backend. This hybrid configuration is the supported development baseline for Phase 4. Hosted performance and scaling remain unverified.
 
 ## Rollback
 
