@@ -6,6 +6,7 @@ import { api, download } from "./lib.js";
 import { jobPath, scientificPath, useSourceAsset } from "./scientific-client.js";
 import { ScienceTabs } from "./ScienceTabs.jsx";
 import { IntelligenceLauncher, ScientificUsage } from "./ScientificIntelligence.jsx";
+import { AttachedFigureStructures, FigureGallery } from "./FigureIntelligence.jsx";
 import {
   measurementGroups, scientificLocation, scientificMeasurementCsv,
   SCIENCE_CHECK_LABELS, SCIENCE_DATA_LABELS, SCIENCE_METHOD_LABELS,
@@ -16,7 +17,7 @@ const tabs = [
   ["experimental-data", "Experimental data"], ["figures", "Figures"], ["graphs", "Graphs"],
   ["research-gaps", "Research gaps"], ["limitations", "Limitations"], ["references", "References"],
 ];
-const formatLabel = { jats: "JATS XML", pdf: "PDF", csv: "Dataset" };
+const formatLabel = { jats: "JATS XML", pdf: "PDF", csv: "Dataset", image: "Scientific image" };
 const number = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 8 });
 const endpoint = (job, measurement) => jobPath(job) + "/measurements/" + encodeURIComponent(measurement);
 
@@ -407,23 +408,45 @@ function useReportItems(job, refresh) {
 
 export function ReportOutput({ job, onReview }) {
   const [params, setParams] = useSearchParams();
-  const available = job.kind === "report" ? [["overview", "Overview"], ["intelligence", "Research intelligence"], ...tabs.slice(1)] : tabs;
+  const available = job.kind === "report" ? [
+    ["overview", "Overview"], ["intelligence", "Research intelligence"], ["figure-intelligence", "Figure Intelligence"], ...tabs.slice(1),
+  ] : tabs;
   const defaultTab = job.kind === "molecule" ? "chemistry" : "overview";
   const tab = available.some(([id]) => id === params.get("tab")) ? params.get("tab") : defaultTab;
   const [entry, inspect] = useState(null);
   const [refresh, setRefresh] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [exportNote, setExportNote] = useState("");
   const items = useReportItems(job, refresh);
   if (items.id !== job.id) return <p role="status" className="science-hint">Loading linked sources…</p>;
   if (items.error) return <div className="science-error" role="alert">{items.error} <button className="btn" onClick={() => setRefresh(value => value + 1)}>Retry sources</button></div>;
   const { docs, molecules } = items;
   const readings = [...docs, ...(job.kind === "report" ? [job] : [])]
     .flatMap(item => item.result.measurements.map(row => ({ ...row, jobId: item.id })));
+  async function exportReport() {
+    setExporting(true);
+    setExportNote("");
+    const report = { job, documents: docs, molecules, measurements: readings };
+    if (job.kind === "report") {
+      try {
+        const { jobs } = await api(jobPath(job.id) + "/figures", { projectId: job.projectId });
+        report.verifiedFigureStructures = jobs.flatMap(figure => figure.attachments.map(structure =>
+          ({ ...structure, evidence: figure.source, figureJobId: figure.id })));
+      } catch {
+        report.figureEvidenceStatus = "unavailable-at-export";
+        setExportNote("Core report exported. Figure evidence was unavailable. Export again to include it.");
+      }
+    }
+    download("scientific-report.json", JSON.stringify(report, null, 2), "application/json");
+    setExporting(false);
+  }
   const sections = {
     overview: <><Overview docs={docs} molecules={molecules} readings={readings} report={job} />
       {!!job.usage?.length && <section className="science-card"><h2>AI usage</h2><ScientificUsage usage={job.usage} /></section>}</>,
     intelligence: <IntelligenceLauncher report={job} />,
+    "figure-intelligence": <FigureGallery report={job} docs={docs} />,
     literature: <Literature docs={docs} inspect={inspect} />,
-    chemistry: <Chemistry molecules={molecules} />,
+    chemistry: <><Chemistry molecules={molecules} />{job.kind === "report" && <AttachedFigureStructures report={job} />}</>,
     "experimental-data": <ExperimentalData readings={readings} inspect={inspect} />,
     figures: <Figures docs={docs} labels={job.result.figureLabels || []} inspect={inspect} />,
     graphs: <Graphs readings={readings} inspect={inspect} />,
@@ -434,8 +457,9 @@ export function ReportOutput({ job, onReview }) {
   return <>
     <div className="science-actions science-exports">
       {!!readings.length && <button className="btn" onClick={() => download("scientific-measurements.csv", scientificMeasurementCsv(readings), "text/csv;charset=utf-8")}><Download size={16} aria-hidden="true" /> Export CSV</button>}
-      <button className="btn" onClick={() => download("scientific-report.json", JSON.stringify({ job, documents: docs, molecules, measurements: readings }, null, 2), "application/json")}><Download size={16} aria-hidden="true" /> Export JSON</button>
+      <button className="btn" onClick={exportReport} disabled={exporting}><Download size={16} aria-hidden="true" />{exporting ? "Exporting…" : "Export JSON"}</button>
     </div>
+    {exportNote && <p className="science-hint" role="status">{exportNote}</p>}
     <ScienceTabs tabs={available} active={tab} onChange={id => setParams({ job: job.id, tab: id })} label="Scientific report sections">{sections[tab]}</ScienceTabs>
     {entry && <EvidenceDialog entry={entry} onClose={() => inspect(null)} onReview={() => { setRefresh(value => value + 1); onReview(); }} />}
   </>;

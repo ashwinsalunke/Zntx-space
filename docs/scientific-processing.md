@@ -4,6 +4,8 @@ In Scientific Report, add an authorized source, inspect the extracted data, and 
 
 The [Research intelligence guide](scientific-intelligence.md) covers analysis from a completed report, study screening, evidence review, optional embeddings and the additional Supabase migration.
 
+The [Figure Intelligence guide](scientific-vision.md) covers PDF region rendering, structure recognition and editing, source-reviewed report attachments, and graph digitization.
+
 ## Local startup
 
 Use Node.js 22.13+ and Python 3.11+ on macOS or Linux. On Windows, the scientific service can run in WSL2 or Docker. The full Python setup adds layout-aware PDF extraction and RDKit. The minimal requirements support JATS, CSV, TSV and supplied figures.
@@ -85,4 +87,4 @@ The scientific end-to-end check starts real Express and FastAPI processes, uses 
 
 ## Next phases
 
-Advanced chemical optical recognition, automatic graph digitization, automated meta-analysis and knowledge graphs are future work. Phase 1 also limits supplemental acquisition to explicitly supplied files and retains original files on the app volume. Before scaling to multiple scientific workers, move originals to private shared object storage and implement distributed admission control.
+Reaction recognition, automated graph digitization, automated meta-analysis and knowledge graphs are future work. Supplemental acquisition uses explicitly supplied files. Originals remain on the app volume. Before scaling to multiple scientific workers, move originals to private shared object storage and implement distributed admission control.

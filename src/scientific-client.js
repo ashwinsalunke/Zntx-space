@@ -67,8 +67,8 @@ export function useScienceQuery(path, projectId, refresh, poll = still) {
   return state.key === key ? state : { data: null, error: "" };
 }
 
-export function useSourceAsset(jobId, fileId) {
-  const key = jobId + "|" + fileId;
+export function useSourceAsset(jobId, fileId, revision = "") {
+  const key = jobId + "|" + fileId + "|" + revision;
   const [state, setState] = useState({ key, url: "", error: "" });
   useEffect(() => {
     if (!jobId || !fileId) return;

@@ -6,9 +6,10 @@ import { api } from "./lib.js";
 import { jobPath, pendingJob, pendingJobs, scientificPath, submitScientificFiles, useScienceQuery } from "./scientific-client.js";
 import { EvidenceDialog, ReportOutput } from "./ScientificReportViews.jsx";
 import { IntelligenceOutput } from "./ScientificIntelligence.jsx";
+import { FigureJobOutput } from "./FigureIntelligence.jsx";
 import "./scientific-report.css";
 
-const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report", analysis: "Research intelligence" };
+const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report", analysis: "Research intelligence", figure: "Figure intelligence" };
 const stateLabel = { queued: "Queued", running: "Processing", completed: "Complete", failed: "Needs attention", cancelled: "Cancelled" };
 const post = (path, projectId, body) => api(path, { projectId, method: "POST", body: JSON.stringify(body) });
 
@@ -227,9 +228,10 @@ function JobDetail({ jobId, projectId }) {
   const [error, setError] = useState("");
   const [consent, setConsent] = useState(false);
   const [evidence, inspect] = useState(null);
+  const [savedFigure, setSavedFigure] = useState(null);
   const state = useScienceQuery(jobPath(jobId), projectId, refresh, pendingJob);
-  const job = state.data;
-  const consentRequired = job?.aiMode !== "off" || job?.semanticMode === "public-metadata";
+  const job = savedFigure && savedFigure.revision >= (state.data?.revision ?? -1) ? savedFigure : state.data;
+  const consentRequired = job?.aiMode !== "off" || job?.semanticMode === "public-metadata" || job?.figureMode === "interpret";
   const reload = () => setRefresh(value => value + 1);
 
   async function change(action) {
@@ -265,6 +267,7 @@ function JobDetail({ jobId, projectId }) {
           <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
           {job.semanticMode === "public-metadata"
             ? "Allow sending the query and public metadata to Google’s external AI API again."
+            : job.figureMode === "interpret" ? "Allow sending the selected figure, caption and linked excerpts to Google again."
             : "Allow sending the same excerpts" + (job.aiMode === "text-and-figures" ? " and figure previews" : "") + " to Google’s external AI API again."}
         </label>}
         <button className="btn" disabled={busy || (consentRequired && !consent)} onClick={() => change("retry")}><RefreshCw size={16} aria-hidden="true" /> Retry job</button>
@@ -273,7 +276,8 @@ function JobDetail({ jobId, projectId }) {
     </section>}
     {job?.status === "completed" && (job.kind === "analysis"
       ? <IntelligenceOutput job={job} inspect={inspect} onSaved={reload} />
-      : <ReportOutput job={job} onReview={reload} />)}
+      : job.kind === "figure" ? <FigureJobOutput job={job} inspect={inspect} onSaved={next => { setSavedFigure(next); reload(); }} />
+        : <ReportOutput job={job} onReview={reload} />)}
     {evidence && <EvidenceDialog entry={{ jobId, projectId: job?.projectId, ...evidence }}
       onClose={() => inspect(null)} onReview={reload} />}
   </>;

@@ -6,6 +6,7 @@ export default class ErrorBoundary extends React.Component {
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
     if (!this.state.failed) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
     return <section className="page" role="alert">
       <div className="empty">
         <h1>This tool couldn’t open</h1>
