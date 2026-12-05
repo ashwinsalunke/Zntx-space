@@ -11,6 +11,7 @@ FastAPI serves the React build and `/api`. It owns workspace records, public AI 
 | `GET /api/records/{collection}`, `GET/PUT/DELETE /api/records/{collection}/{id}` | FastAPI preserves record IDs, timestamps and serialized workspace data. Send `X-Workspace-Token`. Record IDs such as DOIs with slashes must be URL encoded. |
 | `/api/library`, `/api/drafts`, `/api/history`, `POST /api/project-items/{collection}/{id}` | FastAPI provides the existing library, draft, history and project membership operations. A write can pass `X-Research-Project`. Explicit attachment takes a JSON `projectId`. |
 | `POST /api/scientific/intelligence/plan` | FastAPI returns `plan` with the scoped question, search queries, expansions and screening criteria. An optional project header must refer to an owned project. |
+| `/api/research-sessions/{project}` | FastAPI owns approved research plans, checkpointed execution, scoped evidence, review and export. [Research session API](advanced-scientific-intelligence.md#api-contract) |
 | `GET /api/ai/status`, `POST /api/ai/generate`, `POST /api/ai/evidence` | FastAPI uses the shared task schemas to compile prompts, enforce consent, validate artifacts and allowed citation identifiers, match verbatim supporting excerpts, and call the configured provider. |
 | `/api/scientific/status`, `/jobs`, `/jobs/{id}`, `/jobs/{id}/cancel`, `/jobs/{id}/retry`, `/molecules`, `/reports` under `/api/scientific` | FastAPI owns scoped persistence, progress, leases, cancellation, retries, molecule execution and report assembly. Other scientific endpoints retain the JavaScript intake, review and download routes. |
 | `GET /api/docking/jobs`, `GET /api/docking/jobs/{id}`, `POST /api/docking/jobs/{id}/cancel` | FastAPI owns job state and runs the private Vina driver. The existing Express submission route validates and seals input, and the authorized result download routes stay in use. |
@@ -91,6 +92,8 @@ Python reads existing workspace records from `.data/zntx.db`. The scientific dat
 Apply the repository migrations in timestamp order. Phase 4 adds a server-only statistics artifacts table. The SQLite path creates `statistics.sqlite` under the existing scientific data directory. The statistics rollout was tested on a disposable local Supabase stack with the vector extension and scoped vector RPC. [Workspace records](../supabase/migrations/20261016095044_research_workspaces.sql) · [Scientific jobs](../supabase/migrations/20261203074735_scientific_processing_jobs.sql) · [Vectors and research intelligence](../supabase/migrations/20261203132627_scientific_research_intelligence.sql) · [Figures](../supabase/migrations/20261203150947_scientific_figure_intelligence.sql) · [Statistics](../supabase/migrations/20261204180139_scientific_statistics_artifacts.sql)
 
 Phase 5 adds scoped graph tables and graph publication, review and removal procedures. The SQLite tables live in `jobs.sqlite` so a graph and its completed job can publish in one transaction. [Knowledge Graph migration](../supabase/migrations/20261205031037_scientific_knowledge_graph.sql)
+
+Phase 7 stores checkpointed research sessions in a separate private table or `research.sqlite`. [Storage, release checks and rollback](advanced-scientific-intelligence.md#configuration-and-operation)
 
 ## Verification
 

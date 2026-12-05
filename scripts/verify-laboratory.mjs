@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 const hash = value => createHash("sha256").update(value).digest("hex");
 const recordId = () => randomUUID().replaceAll("-", "");
 
-export async function verifyLaboratory({ origin, workspace, project, otherProject, cloud, references, python, benchmark }) {
+export async function verifyLaboratory({ origin, workspace, project, otherProject, cloud, references, python, benchmark, verifyResearch }) {
   const path = "/api/lab/projects/" + project;
   const lab = (method, route, token, body, scope = {}) => fetch(origin + route, {
     method,
@@ -26,7 +26,8 @@ export async function verifyLaboratory({ origin, workspace, project, otherProjec
   }
 
   const owner = (await json("POST", "/api/lab/identity/bootstrap", "", { label: "Synthetic fixture owner" }, 201)).key;
-  const reviewer = (await json("POST", "/api/lab/identities", owner, { label: "Fixture reviewer", role: "reviewer" }, 201)).key;
+  const member = await json("POST", "/api/lab/identities", owner, { label: "Fixture reviewer", role: "reviewer" }, 201);
+  const reviewer = member.key;
   await denied("GET", path, "", 401);
   await denied("GET", path, owner, 401, undefined, { "X-Workspace-Token": randomBytes(32).toString("hex") });
   async function create(kind, title, data) {
@@ -98,6 +99,11 @@ export async function verifyLaboratory({ origin, workspace, project, otherProjec
   assert.ok(edge);
   const proof = await json("GET", path + "/graph?version=" + graph.version + "&edge=" + edge.id, owner);
   assert.equal(proof.evidence[0].source.location.sha256, corrected.version.digest);
+  let researchReady = corrected.version;
+  if (verifyResearch) {
+    await change(record, 7, "submit");
+    researchReady = (await review(record, 8)).version;
+  }
   const docx = await lab("GET", report.route + "/exports/docx", owner);
   assert.equal(docx.status, 200);
   assert.ok(docx.headers.get("content-type").includes("wordprocessingml"));
@@ -157,15 +163,17 @@ export async function verifyLaboratory({ origin, workspace, project, otherProjec
     assert.ok([401, 403, 404].includes(heads.status));
     await heads.body?.cancel();
   }
-  return async () => {
+  const reopen = async () => {
     const reopened = await json("GET", record.route, owner);
-    assert.equal(reopened.version.digest, corrected.version.digest);
+    assert.equal(reopened.version.digest, researchReady.digest);
     assert.equal(reopened.version.entry.data.protocol.digest, approved.version.digest);
     const history = await json("GET", record.route + "/revisions", owner);
-    assert.equal(history.revisions.length, 7);
+    assert.equal(history.revisions.length, researchReady.revision);
     const again = await lab("GET", report.route + "/exports/zip", owner);
     assert.equal(again.status, 200);
     assert.deepEqual(Buffer.from(await again.arrayBuffer()), evidence);
     console.log("PASS: lab isolation, independent review, exact revisions, estimates, graph evidence, Office export, ZIP integrity and restart.");
   };
+  return Object.assign(reopen, { research: verifyResearch ? { owner, reviewer, member: member.actor.id,
+    record: record.id, revision: researchReady.revision, digest: researchReady.digest } : null });
 }

@@ -13,6 +13,7 @@ import { createScientificStore } from "../server/scientific/store.js";
 import { createIntelligenceVectors } from "../server/scientific/intelligence/vectors.js";
 import { internalCredential, pythonExecutable, stagePythonApi, startPythonApi, usePythonApi } from "./python-backend-runtime.mjs";
 import { verifyLaboratory } from "./verify-laboratory.mjs";
+import { verifyResearchSessions } from "./verify-research-sessions.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const staging = await mkdtemp(join(tmpdir(), "scrapetx-scientific-"));
@@ -23,7 +24,8 @@ let apiProcess, scientificProcess, gatewayProcess;
 let errors = "";
 const stageDirectory = process.env.SCIENTIFIC_STAGING_DIR;
 const dockingBinary = process.env.DOCKING_VERIFY_BINARY;
-const checkLab = usePythonApi && process.env.SCIENTIFIC_VERIFY_LAB === "1";
+const checkResearch = usePythonApi && process.env.SCIENTIFIC_VERIFY_RESEARCH === "1";
+const checkLab = usePythonApi && (checkResearch || process.env.SCIENTIFIC_VERIFY_LAB === "1");
 const checkStatistics = usePythonApi && (checkLab || process.env.SCIENTIFIC_VERIFY_STATISTICS === "1");
 const checkGraph = usePythonApi && (checkLab || process.env.SCIENTIFIC_VERIFY_GRAPH === "1");
 
@@ -264,7 +266,7 @@ try {
       console.log("GRAPH BENCHMARK " + JSON.stringify({ storage: cloud ? "Local PostgREST" : "SQLite", requests: timings.length,
         concurrency: 8, medianMs: Number(((timings[15] + timings[16]) / 2).toFixed(2)), p95Ms: Number(timings[30].toFixed(2)) }));
     }
-    graphRun = { base, snapshot: snapshot.id, edge: excipient.id, version: start.id };
+    graphRun = { base, snapshot: snapshot.id, edge: excipient.id, version: start.id, report: graphReport.id };
   }
   const figureUpload = await call("POST", "/api/scientific/documents", {
     authorized: true, files: [{
@@ -309,12 +311,17 @@ try {
   assert.equal(estimates.result.digitizations[0].kind, "digitized-estimate");
   assert.equal((await call("GET", "/api/scientific/jobs/" + figureReport.id)).result.measurements.length, 0);
   const reopenLab = checkLab && await verifyLaboratory({ origin, workspace, project: projectId, otherProject: differentProject, cloud,
-    python: pythonExecutable(root), benchmark: process.env.SCIENTIFIC_BENCH_LAB === "1", references: {
+    python: pythonExecutable(root), benchmark: process.env.SCIENTIFIC_BENCH_LAB === "1", verifyResearch: checkResearch, references: {
       report: report.id, molecule: molecule.id, document: document.id, measurement: document.result.measurements[0].id,
       analysis: savedStatistics.id, file: document.files.find(file => file.name === "calibration.csv").id,
       graph: graphRun.version, snapshot: graphRun.snapshot, figure: graph.id, digitization: estimates.result.digitizations[0].revision,
     },
   });
+  const reopenResearch = checkResearch && await verifyResearchSessions({ origin, workspace, project: projectId, otherProject: differentProject,
+    cloud, python: pythonExecutable(root), laboratory: reopenLab.research, references: {
+      document: document.id, report: report.id, statistics: savedStatistics, screening: analysis.id,
+      graph: graphRun, figure: { report: figureReport.id, id: graph.id, document: vectorPdf.id },
+    } });
   await Promise.all([stop(gatewayProcess), stop(apiProcess)]);
   if (cloud) {
     const browserRequest = await fetch(cloud.SUPABASE_URL + "/rest/v1/zntx_scientific_jobs?select=id", {
@@ -397,6 +404,7 @@ try {
   }
   await ready();
   if (reopenLab) await reopenLab();
+  if (reopenResearch) await reopenResearch();
   assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
   if (checkStatistics) {
     const found = await call("GET", statisticsPath + "/analyses/" + savedStatistics.id);

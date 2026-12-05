@@ -36,6 +36,8 @@ Phase 4 builds on FastAPI as the primary backend and Express as the private comp
 
 **Knowledge Graph** links entities, observations and analyses in a completed report. Explore source-backed relationships, review conflicting evidence, compare formulations and reuse reviewed snapshots within the same workspace. [Graph setup and validation](docs/scientific-knowledge-graph.md)
 
+**Research sessions** bring approved scientific tools together inside Scientific Report. Preview a project-scoped plan, trace results to their evidence, review uncertainty and export the completed report. [Setup, API, validation and rollback](docs/advanced-scientific-intelligence.md)
+
 ## Research tools
 
 The home search offers 13 source shortcuts in a horizontal rail, with Show all to expand it. The tool selector opens Deep Research, a systematic screening project, an evidence report, or biomedical search. Recently saved sources link back to their originals. Recent search queries can be permanently deleted individually (including duplicate history entries), or cleared together, without deleting saved sources.

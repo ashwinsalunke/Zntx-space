@@ -25,6 +25,7 @@ The existing Python lease runner uses a separate server-only research job table 
 | `GET /` and `POST /` | Read scoped history or queue the reviewed plan |
 | `GET /{id}` | Progress, checkpoint statuses and evidence-backed output |
 | `POST /{id}/cancel` and `POST /{id}/resume` | Pause or resume within plan and attempt limits |
+| `POST /{id}/review` | Apply a human review note against the current result revision |
 | `GET /{id}/export/{format}` and `DELETE /{id}` | Export authorized output or remove a stopped session |
 
 All requests require the workspace token and explicit project. Lab inputs require the existing lab header. New PostgreSQL rows use RLS and server-role grants. SQLite uses the same optimistic revision and lease protocol. [Supabase Data API controls](https://supabase.com/docs/guides/api/securing-your-api)
