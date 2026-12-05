@@ -356,3 +356,27 @@ button:disabled { transform: none !important; box-shadow: none !important; }
 .home-guide-start a:hover { text-decoration: underline; text-underline-offset: 4px; }
 .home-guide-start a:focus-visible { outline: 2px solid var(--text); outline-offset: 4px; border-radius: 4px; }
 @media (prefers-reduced-motion: reduce) { .home-guide-start a { transition: none; } }
+
+/* Secondary copy remains readable on both paper and ivory surfaces. */
+body main :is(.breadcrumbs a, .studio-kicker, .studio-brand-note p,
+  .rf-help-card p, .rf-help-card li span, .rf-small-note,
+  .lw-collections-heading span, .lw-collections-hint, .lw-keep-note p,
+  .lw-content-heading p, .lw-tabs button:not([aria-selected="true"]),
+  .empty p, .upload-zone p, .sample-pdf span, .pdf-features p,
+  .eyebrow, .intro-steps span, .intro-steps p, .research-conversation-heading p,
+  .research-chat-note, .section-label, .tool-note, .editor-status span,
+  .tf-how span, .field-label, .text-panel-footer span, .text-output p,
+  .text-tool-bottom p, .privacy-note, .notice p, .integration-hint,
+  .tc-filter-option small, .tc-filter-help, .tc-metadata, .tc-topics,
+  .tc-catalog-note, .tc-end-note) { color: #535d62; }
+body main :is(.sample-pdf button, .draft-link, .empty p a) { color:#385848; }
+@media(max-width:900px) {
+  .lw-page .lw-toolbar-actions { max-width:100%; flex-wrap:wrap; flex-shrink:1; }
+  .lw-page .lw-heading { flex-wrap:wrap; }
+  .workflow-gallery .workflow-routines-heading { flex-wrap:wrap; }
+  .workflow-gallery .workflow-routine-grid article { display:flex; flex-direction:column; }
+}
+body main :is(.tc-results-heading p, .source-status-list small, .text-panel-footer .text-btn,
+  .tag, .workflow-gallery .is-active small) { color:#42554c; }
+body main .integration-card .pending { color:#735016; }
+body main .empty p a { text-decoration:underline; text-underline-offset:0.18em; }
