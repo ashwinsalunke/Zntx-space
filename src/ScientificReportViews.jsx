@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { lazy, Suspense, useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Check, Download, ExternalLink, FileText, Search } from "lucide-react";
 import { Modal } from "./App.jsx";
@@ -11,6 +11,8 @@ import {
   measurementGroups, scientificLocation, scientificMeasurementCsv,
   SCIENCE_CHECK_LABELS, SCIENCE_DATA_LABELS, SCIENCE_METHOD_LABELS,
 } from "../shared/scientific-data.js";
+
+const ScientificStatistics = lazy(() => import("./ScientificStatistics.jsx"));
 
 const tabs = [
   ["overview", "Overview"], ["literature", "Literature"], ["chemistry", "Chemistry"],
@@ -409,7 +411,8 @@ function useReportItems(job, refresh) {
 export function ReportOutput({ job, onReview }) {
   const [params, setParams] = useSearchParams();
   const available = job.kind === "report" ? [
-    ["overview", "Overview"], ["intelligence", "Research intelligence"], ["figure-intelligence", "Figure Intelligence"], ...tabs.slice(1),
+    ["overview", "Overview"], ["intelligence", "Research intelligence"], ["figure-intelligence", "Figure Intelligence"],
+    ...tabs.slice(1, 4), ["statistics", "Statistics"], ...tabs.slice(4),
   ] : tabs;
   const defaultTab = job.kind === "molecule" ? "chemistry" : "overview";
   const tab = available.some(([id]) => id === params.get("tab")) ? params.get("tab") : defaultTab;
@@ -448,6 +451,9 @@ export function ReportOutput({ job, onReview }) {
     literature: <Literature docs={docs} inspect={inspect} />,
     chemistry: <><Chemistry molecules={molecules} />{job.kind === "report" && <AttachedFigureStructures report={job} />}</>,
     "experimental-data": <ExperimentalData readings={readings} inspect={inspect} />,
+    statistics: <Suspense fallback={<p className="science-hint" role="status">Loading statistics…</p>}>
+      <ScientificStatistics key={job.id} report={job} docs={docs} />
+    </Suspense>,
     figures: <Figures docs={docs} labels={job.result.figureLabels || []} inspect={inspect} />,
     graphs: <Graphs readings={readings} inspect={inspect} />,
     "research-gaps": <Gaps docs={docs} readings={readings} />,
