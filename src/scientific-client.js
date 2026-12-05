@@ -40,7 +40,7 @@ export async function submitScientificFiles(files, projectId) {
 const still = () => false;
 export const pendingJobs = data => data?.jobs.some(pendingJob);
 
-export function useScienceQuery(path, projectId, refresh, poll = still) {
+export function useScienceQuery(path, projectId, refresh, poll = still, request = api) {
   const key = path + "|" + projectId;
   const [state, setState] = useState({ key, data: null, error: "" });
   useEffect(() => {
@@ -50,20 +50,21 @@ export function useScienceQuery(path, projectId, refresh, poll = still) {
     let previouslyPending = false;
     async function load() {
       try {
-        const data = await api(path, { projectId, signal: controller.signal });
+        const data = await request(path, { projectId, signal: controller.signal });
         if (controller.signal.aborted) return;
         setState({ key, data, error: "" });
         previouslyPending = poll(data);
         if (previouslyPending) timer = setTimeout(load, 1600);
       } catch (error) {
         if (controller.signal.aborted) return;
-        setState(previous => ({ key, data: previous.key === key ? previous.data : null, error: error.message }));
+        const changedAccess = [401, 403, 404].includes(error.status);
+        setState(previous => ({ key, data: previous.key === key && !changedAccess ? previous.data : null, error: error.message }));
         if (previouslyPending) timer = setTimeout(load, 5000);
       }
     }
     load();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [key, path, projectId, refresh, poll]);
+  }, [key, path, projectId, refresh, poll, request]);
   return state.key === key ? state : { data: null, error: "" };
 }
 

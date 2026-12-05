@@ -41,7 +41,7 @@ export async function labAsset(path, projectId, key, signal) {
     headers: {
       "X-Workspace-Token": localStorage.getItem("zntx-workspace-token") || "",
       "X-Research-Project": projectId,
-      "X-Lab-Token": key,
+      ...(key && { "X-Lab-Token": key }),
     },
   });
   if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "The export could not be opened.");

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, Clock, FileText, FlaskConical, LoaderCircle, Microscope, RefreshCw, Upload, X } from "lucide-react";
 import { useApp } from "./app-context.js";
@@ -8,6 +8,8 @@ import { EvidenceDialog, ReportOutput } from "./ScientificReportViews.jsx";
 import { IntelligenceOutput } from "./ScientificIntelligence.jsx";
 import { FigureJobOutput } from "./FigureIntelligence.jsx";
 import "./scientific-report.css";
+
+const ScientificSessions = lazy(() => import("./ScientificSessions.jsx"));
 
 const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report", analysis: "Research intelligence",
   figure: "Figure intelligence", "knowledge-graph": "Knowledge Graph" };
@@ -254,6 +256,8 @@ function JobDetail({ jobId, projectId }) {
     {!job && !state.error && <p role="status" className="science-hint">Loading this job…</p>}
     {job && <header className="science-heading">
       <div><p className="science-job-kind">{typeLabel[job.kind]} · {stateLabel[job.status]}</p><h1>{job.title}</h1></div>
+      {job.kind === "report" && job.status === "completed" && job.projectId && <Link className="btn"
+        to={"/scientific-report?workspace=sessions&report=" + encodeURIComponent(job.id)}>Start research session <ArrowRight size={16} /></Link>}
     </header>}
     {job && job.status !== "completed" && <section className="science-card science-job-status">
       <h2 role="status">{job.stage}</h2>
@@ -292,19 +296,24 @@ export default function ScientificReport() {
   const navigate = useNavigate();
   const [refresh, setRefresh] = useState(0);
   const job = params.get("job");
+  const sessions = params.get("workspace") === "sessions";
   const projectId = activeProjectId || "";
-  const status = useScienceQuery(job ? "" : "/api/scientific/status", projectId, refresh);
-  const queue = useScienceQuery(job ? "" : "/api/scientific/jobs", projectId, refresh, pendingJobs);
+  const status = useScienceQuery(job || sessions ? "" : "/api/scientific/status", projectId, refresh);
+  const queue = useScienceQuery(job || sessions ? "" : "/api/scientific/jobs", projectId, refresh, pendingJobs);
   const ready = !!status.data?.ready;
   function open(newJob) {
     if (newJob.reused) notify("Opened the existing job for these inputs.");
     navigate(scientificPath(newJob.id));
   }
   return <section className="page scientific-page">
+    {sessions ? <Suspense fallback={<p role="status">Opening research sessions…</p>}>
+      <ScientificSessions project={projectId} session={params.get("session") || ""} initialReport={params.get("report") || ""} />
+    </Suspense> : <>
     {job ? <JobDetail key={job} jobId={job} projectId={projectId} /> : <>
       <header className="science-heading">
         <div><h1>Scientific Report</h1><p>Extract structured evidence from full texts and datasets, then trace each value back to its source.</p></div>
-        {activeProject && <Link to="/projects" className="btn">{activeProject.title} <ArrowRight size={16} aria-hidden="true" /></Link>}
+        <div className="science-actions"><Link to="/scientific-report?workspace=sessions" className="btn primary">Research sessions <ArrowRight size={16} /></Link>
+          {activeProject && <Link to="/projects" className="btn">{activeProject.title} <ArrowRight size={16} aria-hidden="true" /></Link>}</div>
       </header>
       {(status.error || status.data && !ready) && <div className="science-service-note">
         <span>{status.error || (status.data.configured ? "The private scientific service is offline or needs a matching parser version." : "Start the private scientific service to process sources.")}</span>
@@ -319,6 +328,7 @@ export default function ScientificReport() {
         </div>
         <RecentJobs jobs={queue.data?.jobs || []} error={queue.error} loading={!queue.error && !queue.data} onRefresh={() => setRefresh(value => value + 1)} />
       </div>
+    </>}
     </>}
   </section>;
 }

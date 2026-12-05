@@ -167,11 +167,11 @@ function GraphSnapshots({ version, projectId, filters, root, snapshotId, selectS
   </details>;
 }
 
-function GraphVersion({ path, projectId, inspect, initialEntity = "", initialSnapshot = "" }) {
+function GraphVersion({ path, projectId, inspect, initialEntity = "", initialSnapshot = "", initialEdge = "" }) {
   const [filters, setFilters] = useState(() => ({ ...graphFilters, root: initialEntity }));
   const [draft, setDraft] = useState("");
   const [entityId, setEntity] = useState(initialEntity);
-  const [edgeId, setEdge] = useState("");
+  const [edgeId, setEdge] = useState(initialEdge);
   const [revision, setRevision] = useState(0);
   const [snapshotId, selectSnapshot] = useState(initialSnapshot);
   const [exporting, setExporting] = useState("");
@@ -318,6 +318,7 @@ export default function KnowledgeGraph({ report, inspect }) {
     </section>
     {version && <GraphVersion key={version.id} path={route + "/versions/" + version.id} projectId={report.projectId} inspect={inspect}
       initialEntity={/^[a-f0-9]{64}$/.test(params.get("entity") || "") ? params.get("entity") : ""}
+      initialEdge={/^[a-f0-9]{64}$/.test(params.get("edge") || "") && versionId === version.id ? params.get("edge") : ""}
       initialSnapshot={/^[a-f0-9]{64}$/.test(params.get("snapshot") || "") ? params.get("snapshot") : ""} />}
     {remove && <Modal title="Remove this graph version?" onClose={() => confirmRemove(false)}>
       <div className="modal-body science-form">
