@@ -1,0 +1,408 @@
+{
+  "version": "synthetic-v1",
+  "origin": "synthetic",
+  "cases": [
+    {
+      "id": "select-optical-fulltext",
+      "task": "retrieval",
+      "input": {
+        "query": "optical standard absorbance calibration",
+        "k": 1,
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument."
+          },
+          {
+            "title": "Traffic signal maintenance",
+            "sourceId": "roads",
+            "quote": "Weekly city road sensor inspections."
+          }
+        ]
+      },
+      "expected": [
+        "optical-standards"
+      ]
+    },
+    {
+      "id": "claim-correct-source",
+      "task": "citation",
+      "input": {
+        "claim": {
+          "text": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+          "sourceId": "optical-standards"
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument."
+          }
+        ]
+      },
+      "expected": "passage-match"
+    },
+    {
+      "id": "claim-incorrect-source",
+      "task": "citation",
+      "input": {
+        "claim": {
+          "text": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+          "sourceId": "other"
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument."
+          }
+        ]
+      },
+      "expected": "abstain"
+    },
+    {
+      "id": "numeric-exact-value",
+      "task": "numerical",
+      "input": {
+        "claim": {
+          "text": "Absorbance: 0.25 AU",
+          "value": "0.25",
+          "unit": "AU"
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "observation",
+            "value": {
+              "metric": "Absorbance",
+              "original": "0.25",
+              "number": 0.25,
+              "unit": "AU",
+              "conditions": [
+                [
+                  "Sample",
+                  "Standard A"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "numeric-match"
+    },
+    {
+      "id": "numeric-wrong-unit",
+      "task": "numerical",
+      "input": {
+        "claim": {
+          "text": "Absorbance: 0.25 mg/L",
+          "value": "0.25",
+          "unit": "mg/L"
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "observation",
+            "value": {
+              "metric": "Absorbance",
+              "original": "0.25",
+              "number": 0.25,
+              "unit": "AU",
+              "conditions": [
+                [
+                  "Sample",
+                  "Standard A"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "abstain"
+    },
+    {
+      "id": "numeric-wrong-value",
+      "task": "numerical",
+      "input": {
+        "claim": {
+          "text": "Absorbance: 2.5 AU",
+          "value": "2.5",
+          "unit": "AU"
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "observation",
+            "value": {
+              "metric": "Absorbance",
+              "original": "0.25",
+              "number": 0.25,
+              "unit": "AU",
+              "conditions": [
+                [
+                  "Sample",
+                  "Standard A"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "abstain"
+    },
+    {
+      "id": "numeric-digitized-not-observed",
+      "task": "numerical",
+      "input": {
+        "claim": {
+          "text": "Absorbance: 0.25 AU",
+          "value": "0.25",
+          "unit": "AU"
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "digitized-estimate",
+            "value": {
+              "metric": "Absorbance",
+              "original": "0.25",
+              "number": 0.25,
+              "unit": "AU",
+              "conditions": [
+                [
+                  "Sample",
+                  "Standard A"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "expected": "abstain"
+    },
+    {
+      "id": "unsupported-negation-removed",
+      "task": "support",
+      "input": {
+        "claim": {
+          "text": "Optical filters increased measurement precision."
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "The small sample did not show that optical filters increased measurement precision."
+          }
+        ]
+      },
+      "expected": "abstain"
+    },
+    {
+      "id": "unsupported-causal-inference",
+      "task": "support",
+      "input": {
+        "claim": {
+          "text": "The optical filter caused a higher accuracy in every test."
+        },
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument."
+          }
+        ]
+      },
+      "expected": "abstain"
+    },
+    {
+      "id": "select-local-document-tools",
+      "task": "selection",
+      "input": {
+        "request": {
+          "question": "Review the optical analysis",
+          "documentIds": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      },
+      "expected": [
+        "documents",
+        "retrieve",
+        "verify",
+        "report"
+      ]
+    },
+    {
+      "id": "intent-methodology",
+      "task": "planning",
+      "input": {
+        "question": "What gaps are present in this methodology?"
+      },
+      "expected": "methodology-review"
+    },
+    {
+      "id": "intent-statistical",
+      "task": "planning",
+      "input": {
+        "question": "Calculate signal in the calibration data"
+      },
+      "expected": "numerical-review"
+    },
+    {
+      "id": "extraction-number-present",
+      "task": "extraction",
+      "input": {
+        "output": {
+          "measurements": [
+            {
+              "sourceKey": "S1",
+              "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+              "metric": "Absorbance",
+              "originalValueAndUnit": "0.25 AU"
+            },
+            {
+              "sourceKey": "S1",
+              "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+              "metric": "Absorbance",
+              "originalValueAndUnit": "0.75 AU"
+            }
+          ],
+          "figureLabels": []
+        },
+        "textSources": {
+          "S1": {
+            "qualifier": "manual labels",
+            "location": {
+              "line": 2
+            },
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument."
+          }
+        }
+      },
+      "expected": [
+        [
+          "0.25",
+          "AU",
+          2
+        ]
+      ]
+    },
+    {
+      "id": "calibration-interpretation",
+      "task": "interpretation",
+      "input": {
+        "result": {
+          "spec": {
+            "method": "calibration"
+          },
+          "metrics": [
+            {
+              "id": "inverse",
+              "value": 2.5
+            },
+            {
+              "id": "r-squared",
+              "value": 1.0
+            },
+            {
+              "id": "unmapped",
+              "value": 0
+            }
+          ]
+        }
+      },
+      "expected": [
+        "inverse",
+        "r-squared"
+      ]
+    },
+    {
+      "id": "incompatible-units",
+      "task": "contradiction",
+      "input": {
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "observation",
+            "value": {
+              "metric": "Absorbance",
+              "original": "0.25",
+              "number": 0.25,
+              "unit": "AU",
+              "conditions": [
+                [
+                  "Sample",
+                  "Standard A"
+                ]
+              ]
+            }
+          },
+          {
+            "title": "Optical standard",
+            "sourceId": "mass-standard",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "observation",
+            "value": {
+              "metric": "Absorbance",
+              "original": "3.14",
+              "number": 3.14,
+              "unit": "mg/L",
+              "conditions": [
+                [
+                  "Sample",
+                  "Standard A"
+                ]
+              ]
+            }
+          }
+        ]
+      },
+      "expected": [
+        "incompatible-units"
+      ]
+    },
+    {
+      "id": "opposing-graph-records",
+      "task": "contradiction",
+      "input": {
+        "rows": [
+          {
+            "title": "Optical standard",
+            "sourceId": "optical-standards",
+            "quote": "For Standard A, Absorbance was measured as 0.25 AU on the reference instrument.",
+            "kind": "graph-link",
+            "metadata": {
+              "contradicts": 1,
+              "supports": 2
+            }
+          }
+        ]
+      },
+      "expected": [
+        "conflicting-graph-evidence"
+      ]
+    },
+    {
+      "id": "no-data",
+      "task": "abstention",
+      "input": {
+        "claim": {
+          "text": "All measurements supported the hypothesis."
+        },
+        "rows": []
+      },
+      "expected": "abstain"
+    }
+  ]
+}

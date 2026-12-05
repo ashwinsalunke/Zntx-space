@@ -17,6 +17,7 @@ from .public_ai import PublicAI
 from .knowledge_graph.api import GraphAPI
 from .lab.api import LabAPI
 from .ranking import HybridRanker, rank_api
+from .research.api import ResearchAPI
 from .science_api import ScienceAPI
 from .search_connector import ExternalSearch
 from .statistics_api import StatisticsAPI
@@ -79,13 +80,20 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             app.state.statistics = StatisticsAPI(science) if native_science else None
             app.state.graph = GraphAPI(science.knowledge_graph) if native_science else None
             app.state.lab = LabAPI(science, app.state.statistics) if native_science else None
+            research = (ResearchAPI(settings, services, science, app.state.statistics, app.state.lab, app.state.ranks, app.state.europe)
+                        if native_science and settings.values.get("SCRAPETX_RESEARCH_SESSIONS", "1") == "1" else None)
+            app.state.research = research
             if docking:
                 await docking.start()
             if science and science.base:
                 science.runner.start()
+            if research:
+                research.start()
             try:
                 yield
             finally:
+                if research:
+                    await research.close()
                 if science:
                     await science.runner.close()
                 if docking:
@@ -166,6 +174,10 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
                 if not request.app.state.lab:
                     raise APIError(503, "Use the Python scientific backend to open the laboratory.")
                 result = await request.app.state.lab.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
+            if result is None and lower.startswith("api/research-sessions/"):
+                if not request.app.state.research:
+                    raise APIError(503, "Research sessions are unavailable in this runtime.")
+                result = await request.app.state.research.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)
         if lower in {"internal", "_private"} or lower.startswith(("internal/", "_private/")):
             raise APIError(404, "API endpoint not found.")

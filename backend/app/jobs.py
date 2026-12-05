@@ -122,7 +122,7 @@ class LostLease(Exception):
 
 class JobRunner:
     def __init__(self, settings, store: ScientificJobs, execute, *, native, kind=None, concurrency=2, deadline=120,
-                 delegate_ready=None, publish_graph=None):
+                 delegate_ready=None, publish_graph=None, checkpointed=False):
         self.jobs = store
         self.directory = settings.scientific_directory
         self.execute = execute
@@ -132,6 +132,7 @@ class JobRunner:
         self.deadline = deadline
         self.delegate_ready = delegate_ready
         self.publish_graph = publish_graph
+        self.checkpointed = checkpointed
         self.active = {}
         self.polling = None
         self.stopping = False
@@ -313,7 +314,11 @@ class JobRunner:
                 if not row or row["status"] != "running" or row["attempt"] != attempt:
                     return
 
-        run = asyncio.create_task(self.execute(claim, progress, usage))
+        async def checkpoint(state):
+            await change({"checkpoint": state})
+
+        run = asyncio.create_task(self.execute(claim, progress, usage, checkpoint) if self.checkpointed
+                                  else self.execute(claim, progress, usage))
         watch = asyncio.create_task(monitor())
         error = None
         try:
@@ -328,7 +333,8 @@ class JobRunner:
                         raise LostLease
                 else:
                     await change({"status": "completed", "stage": "Complete", "progress": 100, "lease_until": None,
-                                  "title": result.get("title") or claim["title"], "result": result})
+                                  "title": result.get("title") or claim["title"], "result": result,
+                                  **({"checkpoint": None} if self.checkpointed else {})})
         except LostLease:
             return
         except TimeoutError:

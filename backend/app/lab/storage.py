@@ -122,6 +122,10 @@ class LabStore:
         rows = await self.query(MEMBERS, {"workspace_hash": owner, "secret_hash": secret_hash}, MEMBER_FIELDS, 1)
         return rows[0] if rows and not rows[0]["revoked_at"] else None
 
+    async def active_actor(self, owner, identity):
+        rows = await self.query(MEMBERS, {"workspace_hash": owner, "id": identity}, "id,revoked_at", 1)
+        return bool(rows and not rows[0]["revoked_at"])
+
     async def initialized(self, owner):
         return bool(await self.query(MEMBERS, {"workspace_hash": owner, "role": "owner"}, "id", 1))
 

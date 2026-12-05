@@ -114,7 +114,7 @@ class LabReferences:
                     for row in rows]
         if kind == "graph":
             return [entry(kind, row, parent=parent, label="Knowledge graph · " + row["id"][:10])
-                    for row in await self.graph.versions(self.owner, parent) if not row["deleted"]]
+                    for row in await self.graph.versions(self.owner, parent)]
         if kind == "file":
             return [entry(kind, row, parent=parent) for row in job["input"].get("files", [])]
         if kind == "measurement":

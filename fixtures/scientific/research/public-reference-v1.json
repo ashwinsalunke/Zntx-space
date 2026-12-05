@@ -1,0 +1,120 @@
+{
+  "version": "public-reference-v1",
+  "origin": "public-reference",
+  "cases": [
+    {
+      "id": "prisma-doi-resolves-first",
+      "task": "retrieval",
+      "input": {
+        "query": "reporting systematic reviews 10.1136/bmj.n71",
+        "k": 1,
+        "rows": [
+          {
+            "title": "PRISMA 2020 explanation and elaboration: updated guidance and exemplars for reporting systematic reviews",
+            "kind": "metadata",
+            "sourceId": "explanation",
+            "source": {
+              "doi": "10.1136/bmj.n160"
+            }
+          },
+          {
+            "title": "The PRISMA 2020 statement: an updated guideline for reporting systematic reviews",
+            "kind": "metadata",
+            "sourceId": "main-guideline",
+            "source": {
+              "doi": "10.1136/bmj.n71"
+            }
+          }
+        ]
+      },
+      "expected": [
+        "main-guideline"
+      ],
+      "sourceUrl": "https://www.bmj.com/content/372/bmj.n71"
+    },
+    {
+      "id": "prisma-metadata-alone-insufficient",
+      "task": "abstention",
+      "input": {
+        "claim": {
+          "sourceId": "main-guideline",
+          "text": "The PRISMA statement establishes that following its guidance doubles the accuracy of all reviews."
+        },
+        "rows": [
+          {
+            "title": "The PRISMA 2020 statement: an updated guideline for reporting systematic reviews",
+            "kind": "metadata",
+            "sourceId": "main-guideline",
+            "source": {
+              "doi": "10.1136/bmj.n71"
+            }
+          }
+        ]
+      },
+      "expected": "abstain",
+      "sourceUrl": "https://www.bmj.com/content/372/bmj.n71"
+    },
+    {
+      "id": "caffeine-canonical-inchi",
+      "task": "identity",
+      "input": {
+        "kind": "compound",
+        "token": "inchikey:RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+      },
+      "expected": [
+        "inchi",
+        "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+      ],
+      "sourceUrl": "https://pubchem.ncbi.nlm.nih.gov/compound/2519"
+    },
+    {
+      "id": "caffeine-d3-is-distinct",
+      "task": "identity",
+      "input": {
+        "kind": "compound",
+        "token": "inchikey:RYYVLZVUVIJVGH-HPRDVNIFSA-N"
+      },
+      "expected": [
+        "inchi",
+        "RYYVLZVUVIJVGH-HPRDVNIFSA-N"
+      ],
+      "sourceUrl": "https://pubchem.ncbi.nlm.nih.gov/compound/13001298"
+    },
+    {
+      "id": "inchi-prefers-requested-isotope",
+      "task": "retrieval",
+      "input": {
+        "query": "RYYVLZVUVIJVGH-HPRDVNIFSA-N",
+        "k": 1,
+        "rows": [
+          {
+            "title": "Caffeine",
+            "kind": "curated-record",
+            "sourceId": "caffeine",
+            "identifiers": [
+              [
+                "inchi",
+                "RYYVLZVUVIJVGH-UHFFFAOYSA-N"
+              ]
+            ]
+          },
+          {
+            "title": "Caffeine-D3",
+            "kind": "curated-record",
+            "sourceId": "caffeine-d3",
+            "identifiers": [
+              [
+                "inchi",
+                "RYYVLZVUVIJVGH-HPRDVNIFSA-N"
+              ]
+            ]
+          }
+        ]
+      },
+      "expected": [
+        "caffeine-d3"
+      ],
+      "sourceUrl": "https://pubchem.ncbi.nlm.nih.gov/compound/13001298"
+    }
+  ]
+}

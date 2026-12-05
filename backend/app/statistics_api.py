@@ -88,6 +88,10 @@ class StatisticsAPI:
         raise APIError(404, "Statistics endpoint not found.")
 
     async def analyze(self, owner, report, data):
+        result = await self.compute(owner, report, data)
+        return JSONResponse(result, 200 if result["reused"] else 201)
+
+    async def compute(self, owner, report, data):
         if set(data) != {"datasetId", "spec"} or not isinstance(data["datasetId"], str) or not isinstance(data["spec"], dict):
             raise APIError(422, "Choose a dataset and a statistical analysis.")
         dataset = await self.record(owner, report, "dataset", data["datasetId"])
@@ -103,7 +107,7 @@ class StatisticsAPI:
             except (ValueError, RecursionError) as exc:
                 raise APIError(422, "The analysis specification contains an invalid number or field.") from exc
             if found := await self.store.get(owner, report, "analysis", identity):
-                return JSONResponse({**summary(found), "result": found["payload"]["result"], "reused": True})
+                return {**summary(found), "result": found["payload"]["result"], "reused": True}
             await self.store.check_quota(owner, report, "analysis")
             computation = await self.science.processor("statistics", {
                 "headers": dataset["meta"]["headers"], "rows": dataset["payload"]["rows"],
@@ -112,8 +116,7 @@ class StatisticsAPI:
             verify_result(computation, version, dataset["meta"]["rowCount"], data["spec"].get("method"))
             meta = {"datasetId": dataset["id"], "method": computation["spec"]["method"], "label": computation["label"]}
             saved, reused = await self.store.create(owner, report, "analysis", identity, meta, {"result": computation})
-            return JSONResponse({**summary(saved), "result": saved["payload"]["result"], "reused": reused},
-                                200 if reused else 201)
+            return {**summary(saved), "result": saved["payload"]["result"], "reused": reused}
 
     async def analysis_route(self, request, owner, report, method, identity, tail):
         record = await self.record(owner, report, "analysis", identity)

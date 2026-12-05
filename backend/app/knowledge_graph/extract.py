@@ -132,8 +132,7 @@ def add_document(graph, doc, report):
     return node
 
 
-def add_molecule(graph, row):
-    result = row["result"]
+def molecule_identifiers(result):
     source = result.get("source") or {}
     identity = exact_id("compound", "inchi:" + (result.get("inchiKey") or ""))
     names = []
@@ -142,6 +141,13 @@ def add_molecule(graph, row):
             names.append(cid)
         if chembl := exact_id("compound", "chembl:" + (source.get("chemblId") or "")):
             names.append(chembl)
+    return identity, names
+
+
+def add_molecule(graph, row):
+    result = row["result"]
+    source = result.get("source") or {}
+    identity, names = molecule_identifiers(result)
     graph.add_node("compound", row["title"], row["id"], primary=identity, identifiers=names, validated_crosswalk=bool(identity),
                    attributes={"structureJobId": row["id"], "formula": clean(result.get("formula"), 100),
                                "canonicalSmiles": clean(result.get("canonicalSmiles"), 420), "identityTrust": "rdkit-validated",

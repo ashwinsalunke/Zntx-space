@@ -21,6 +21,7 @@ SCIENTIFIC = re.compile(r"/api/scientific/(?:reports|jobs/[a-f0-9]{64}/(?:figure
 STATISTICS = re.compile(r"/api/scientific/statistics/[a-f0-9]{64}/analyses(?:/[a-f0-9]{64}/interpret)?/?\Z")
 KNOWLEDGE_GRAPH = re.compile(r"/api/scientific/knowledge-graph/[a-f0-9]{64}/versions(?:/[a-f0-9]{64}/research)?/?\Z")
 LAB_ASSISTANT = re.compile(r"/api/lab/projects/[a-z0-9_-]{1,128}/records/[a-f0-9]{32}/assistant/?\Z", re.I)
+RESEARCH_SESSION = re.compile(r"/api/research-sessions/[a-z0-9_-]{1,128}(?:/[a-f0-9]{64}/resume)?/?\Z", re.I)
 SECURITY_HEADERS = {
     b"x-content-type-options": b"nosniff",
     b"referrer-policy": b"strict-origin-when-cross-origin",
@@ -179,7 +180,7 @@ class PublicBoundary:
                 message = {**message, "headers": headers}
                 if api and (self.settings.production or message["status"] >= 400):
                     category = path.lower().split("/")[2:3]
-                    known = {"ai", "papers", "records", "config", "health", "scientific", "library", "discovery", "export"}
+                    known = {"ai", "papers", "records", "config", "health", "scientific", "library", "discovery", "export", "research-sessions"}
                     family = category[0] if category and category[0] in known else "other"
                     LOGGER.info(json.dumps({"event": "api_request", "id": request_id, "family": family,
                                             "method": request.method, "status": message["status"],
@@ -199,9 +200,11 @@ class PublicBoundary:
             science = request.method == "POST" and bool(SCIENTIFIC.fullmatch(path))
             statistics = request.method == "POST" and bool(STATISTICS.fullmatch(path))
             graph = request.method == "POST" and bool(KNOWLEDGE_GRAPH.fullmatch(path))
+            session = request.method == "POST" and bool(RESEARCH_SESSION.fullmatch(path))
             peer = request.client.host if request.client else "local"
-            family = "ai" if paid or lab_assistant else "science" if science or graph else "statistics" if statistics else "research"
-            if not self.admit((peer, family), paid or science or statistics or graph or lab_assistant, started):
+            family = ("ai" if paid or lab_assistant else "science" if science or graph else "statistics" if statistics
+                      else "research-session" if session else "research")
+            if not self.admit((peer, family), paid or science or statistics or graph or lab_assistant or session, started):
                 await APIError(429, "Request limit reached. Please wait before trying again.").response()(scope, receive, guarded_send)
                 return
         try:

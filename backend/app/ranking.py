@@ -208,7 +208,7 @@ class HybridRanker:
             self.cloud = CloudVectors(ScientificRest.from_settings(settings, sessions))
         self.ai = ai
 
-    async def rank(self, data):
+    async def rank(self, data, *, persist_concepts=True):
         scope = (data.workspace, data.project)
         lexical = bm25(data.query, data.studies)
         question = ("query", "query", data.query)
@@ -217,7 +217,14 @@ class HybridRanker:
         async def concepts(items):
             return [concept_vector(text) for _kind, text in items]
 
-        tags, local, hits, usable = await vectors(self.local, scope, CONCEPT_SIGNATURE, [question, *concept_docs], concepts)
+        if persist_concepts:
+            tags, local, hits, usable = await vectors(self.local, scope, CONCEPT_SIGNATURE, [question, *concept_docs], concepts)
+        else:
+            tagged = [question, *concept_docs]
+            tags = [(identity, cache_key(kind, value)) for identity, kind, value in tagged]
+            local = {key: fitted for (_, key), (_, _, value) in zip(tags, tagged, strict=True)
+                     if (fitted := concept_vector(value)) is not None}
+            hits, usable = 0, True
         concept_ranks = ranking(similarities(tags, local))
         semantic_ranks = {}
         warnings = []
