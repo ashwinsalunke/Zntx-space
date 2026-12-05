@@ -179,5 +179,9 @@
   .lab-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .lab-panel .btn { max-width: 100%; white-space: normal; }
   .lab-table-wrap table { table-layout: fixed; }
-  .lab-table-wrap :is(td,th) { min-width: 0; padding-inline: 5px; overflow-wrap: anywhere; }
+  .lab-table-wrap :is(td,th) { box-sizing: border-box; min-width: 0; padding-inline: 5px; overflow-wrap: anywhere; }
+  .lab-table-wrap thead th:nth-child(1) { width: 31%; }
+  .lab-table-wrap thead th:nth-child(2) { width: 24%; }
+  .lab-table-wrap thead th:nth-child(3) { width: 26%; }
+  .lab-table-wrap thead th:nth-child(4) { width: 19%; }
 }

@@ -32,6 +32,8 @@ Phase 4 builds on FastAPI as the primary backend and Express as the private comp
 
 **Scientific Statistics** opens inside a completed Scientific Report. Import measured observations or upload a CSV or TSV, run a Python analysis, inspect the contributing rows and export a reproducible result. [Supported methods, deployment and validation](docs/scientific-statistics.md)
 
+**Project laboratory** opens from Research Projects. Record experiments and reviews, compare formulation versions, link exact scientific evidence, and export research reports with reproducibility bundles. [Laboratory setup and verification](docs/pharmaceutical-rnd-workspace.md)
+
 **Knowledge Graph** links entities, observations and analyses in a completed report. Explore source-backed relationships, review conflicting evidence, compare formulations and reuse reviewed snapshots within the same workspace. [Graph setup and validation](docs/scientific-knowledge-graph.md)
 
 ## Research tools
