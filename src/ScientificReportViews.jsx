@@ -234,9 +234,9 @@ function Conditions({ conditions }) {
   return !!conditions.length && <small>{conditions.map(({ name, value }) => name + " " + value).join(" · ")}</small>;
 }
 
-function ExperimentalData({ readings, inspect }) {
+function ExperimentalData({ readings, inspect, measurementId }) {
   const [onlyReview, setOnlyReview] = useState(false);
-  const [offset, setOffset] = useState(0);
+  const [offset, setOffset] = useState(() => Math.max(0, Math.floor(readings.findIndex(row => row.id === measurementId) / 30)));
   const filtered = onlyReview ? readings.filter(row => row.verificationStatus === "needs-review") : readings;
   const pages = Math.ceil(filtered.length / 30);
   const page = Math.max(0, Math.min(offset, pages - 1));
@@ -246,6 +246,12 @@ function ExperimentalData({ readings, inspect }) {
       <h2>Extracted observations</h2>
       <label className="science-check"><input type="checkbox" checked={onlyReview} onChange={event => { setOnlyReview(event.target.checked); setOffset(0); }} /> Needs review only</label>
     </div>
+    {measurementId && readings.some(row => row.id === measurementId) && <div className="science-actions">
+      <button className="btn" onClick={() => {
+        const row = readings.find(item => item.id === measurementId);
+        inspect({ evidence: row.evidence, reading: row, jobId: row.jobId });
+      }}>Open linked measurement evidence</button>
+    </div>}
     {filtered.length ? <div className="science-table-wrap" tabIndex={0} aria-label="Experimental observations">
       <table className="science-table">
         <thead><tr><th scope="col">Metric</th><th scope="col">Original value</th><th scope="col">Uncertainty</th><th scope="col">Provenance</th><th scope="col">Source check</th></tr></thead>
@@ -451,7 +457,7 @@ export function ReportOutput({ job, onReview }) {
     "figure-intelligence": <FigureGallery report={job} docs={docs} />,
     literature: <Literature docs={docs} inspect={inspect} />,
     chemistry: <><Chemistry molecules={molecules} />{job.kind === "report" && <AttachedFigureStructures report={job} />}</>,
-    "experimental-data": <ExperimentalData readings={readings} inspect={inspect} />,
+    "experimental-data": <ExperimentalData readings={readings} inspect={inspect} measurementId={params.get("measurement")} />,
     statistics: <Suspense fallback={<p className="science-hint" role="status">Loading statistics…</p>}>
       <ScientificStatistics key={job.id} report={job} docs={docs} />
     </Suspense>,

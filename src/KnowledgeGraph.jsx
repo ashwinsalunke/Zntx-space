@@ -167,13 +167,13 @@ function GraphSnapshots({ version, projectId, filters, root, snapshotId, selectS
   </details>;
 }
 
-function GraphVersion({ path, projectId, inspect }) {
-  const [filters, setFilters] = useState(graphFilters);
+function GraphVersion({ path, projectId, inspect, initialEntity = "", initialSnapshot = "" }) {
+  const [filters, setFilters] = useState(() => ({ ...graphFilters, root: initialEntity }));
   const [draft, setDraft] = useState("");
-  const [entityId, setEntity] = useState("");
+  const [entityId, setEntity] = useState(initialEntity);
   const [edgeId, setEdge] = useState("");
   const [revision, setRevision] = useState(0);
-  const [snapshotId, selectSnapshot] = useState("");
+  const [snapshotId, selectSnapshot] = useState(initialSnapshot);
   const [exporting, setExporting] = useState("");
   const [error, setError] = useState("");
   const query = new URLSearchParams(Object.entries(filters).filter(([, value]) => value !== ""));
@@ -316,7 +316,9 @@ export default function KnowledgeGraph({ report, inspect }) {
       {data && params.get("version") && !data.versions.some(item => item.id === params.get("version")) &&
         <p className="science-hint" role="status">The requested graph version is unavailable.</p>}
     </section>
-    {version && <GraphVersion key={version.id} path={route + "/versions/" + version.id} projectId={report.projectId} inspect={inspect} />}
+    {version && <GraphVersion key={version.id} path={route + "/versions/" + version.id} projectId={report.projectId} inspect={inspect}
+      initialEntity={/^[a-f0-9]{64}$/.test(params.get("entity") || "") ? params.get("entity") : ""}
+      initialSnapshot={/^[a-f0-9]{64}$/.test(params.get("snapshot") || "") ? params.get("snapshot") : ""} />}
     {remove && <Modal title="Remove this graph version?" onClose={() => confirmRemove(false)}>
       <div className="modal-body science-form">
         <p>Remove the graph records, reviews, and snapshots for this version.</p>

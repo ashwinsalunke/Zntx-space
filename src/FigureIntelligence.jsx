@@ -457,7 +457,7 @@ export function FigureJobOutput({ job, inspect, onSaved }) {
         <code>{revision.isomericSmiles}</code>{revision.note && <p>{revision.note}</p>}
       </div>))}
       {result.digitizations.map(entry => <div className="vision-history" key={entry.revision}>
-        <strong>Saved graph estimate · revision {entry.revision}</strong><small>{date(entry.at)}</small>
+        <strong>{params.get("digitization") === String(entry.revision) ? "Linked graph estimate" : "Saved graph estimate"} · revision {entry.revision}</strong><small>{date(entry.at)}</small>
         <div className="science-actions">
           <button className="btn" onClick={() => download("graph-estimates-" + entry.revision + ".json", JSON.stringify(entry, null, 2), "application/json")}>Export revision</button>
         </div>

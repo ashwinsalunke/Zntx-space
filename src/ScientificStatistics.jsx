@@ -370,8 +370,8 @@ export default function ScientificStatistics({ report, docs }) {
   const path = "/api/scientific/statistics/" + report.id;
   const [params] = useSearchParams();
   const [refresh, setRefresh] = useState(0);
-  const [datasetId, setDataset] = useState("");
-  const [method, setMethod] = useState("descriptive");
+  const [datasetId, setDataset] = useState(() => /^[0-9a-f]{64}$/.test(params.get("dataset") || "") ? params.get("dataset") : "");
+  const [method, setMethod] = useState(() => Object.hasOwn(methods, params.get("method")) ? params.get("method") : "descriptive");
   const [analysisId, setAnalysis] = useState(() => /^[0-9a-f]{64}$/.test(params.get("analysis") || "") ? params.get("analysis") : "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");

@@ -3,3 +3,4 @@
 @media(max-width:600px){.topbar{flex-wrap:wrap;height:auto!important;min-height:65px}.header-actions{flex-wrap:wrap;max-width:100%}.project-selector{max-width:100%}.project-selector select{max-width:180px}.project-tool-grid{grid-template-columns:1fr}.shared-project-heading,.project-home-card{flex-wrap:wrap}.shared-project-heading h1{font-size:26px}.project-item-list article{flex-wrap:wrap}.project-item-list article>div{flex-basis:75%}.project-items-heading{align-items:start}.project-home-card .btn{width:100%;justify-content:center}}
 @media(prefers-reduced-motion:reduce){.project-tool-grid a{transition:none}}
 .project-selector>a{display:flex;align-items:center;justify-content:center;min-width:28px;min-height:32px;color:inherit;border-radius:5px}.project-selector>a:hover{background:#eeefeb}
+.shared-project-actions{display:flex;flex-wrap:wrap;gap:8px}

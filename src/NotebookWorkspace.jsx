@@ -26,6 +26,7 @@ import {
 } from "./notebooks.js";
 import { ResearchText } from "./AiPanel.jsx";
 import NotebookPicker from "./NotebookPicker.jsx";
+import { labLocation } from "./laboratory-client.js";
 import "./research-workflow.css";
 import "./notebooks.css";
 const WorkflowEditor = lazy(() => import("./WorkflowEditor.jsx"));
@@ -83,6 +84,7 @@ function NotebookList() {
           <Folder size={16} />
           Organize in My Library <ArrowRight size={14} />
         </Link>
+        {activeProjectId && <Link to={labLocation(activeProjectId)}>Open project laboratory <ArrowRight size={14} /></Link>}
       </div>
       {error && (
         <p role="alert" className="notice error">
