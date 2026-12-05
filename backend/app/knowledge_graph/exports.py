@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from urllib.parse import urlsplit
 
 from ..statistics_exports import safe_cell
@@ -37,7 +38,7 @@ def graph_csv(graph):
     writer = csv.writer(output)
     writer.writerow(["subject_id", "subject", "relationship", "object_id", "object", "review",
                      "polarity", "data_kind", "extraction_method", "source_id", "source", "source_url",
-                     "file_sha256", "file", "page", "row", "license", "permitted_excerpt"])
+                     "file_sha256", "file", "page", "row", "license", "context_json", "permitted_excerpt"])
     for edge in graph["relationships"]:
         for found in edge["evidence"]:
             evidence = found["source"]
@@ -46,6 +47,7 @@ def graph_csv(graph):
                 edge["subject"], labels[edge["subject"]], edge["predicate"], edge["object"], labels[edge["object"]],
                 edge["review"], found["polarity"], found["category"], found["method"], evidence["sourceId"],
                 evidence.get("title"), evidence.get("url"), where.get("sha256"), where.get("fileName"),
-                where.get("page"), where.get("line") or where.get("row"), evidence.get("licenseUrl"), evidence.get("quote"),
+                where.get("page"), where.get("line") or where.get("row"), evidence.get("licenseUrl"),
+                json.dumps(found["context"], ensure_ascii=False, sort_keys=True), evidence.get("quote"),
             )])
     return output.getvalue()

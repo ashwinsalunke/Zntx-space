@@ -9,7 +9,8 @@ import { IntelligenceOutput } from "./ScientificIntelligence.jsx";
 import { FigureJobOutput } from "./FigureIntelligence.jsx";
 import "./scientific-report.css";
 
-const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report", analysis: "Research intelligence", figure: "Figure intelligence" };
+const typeLabel = { document: "Document", molecule: "Molecular calculation", report: "Report", analysis: "Research intelligence",
+  figure: "Figure intelligence", "knowledge-graph": "Knowledge Graph" };
 const stateLabel = { queued: "Queued", running: "Processing", completed: "Complete", failed: "Needs attention", cancelled: "Cancelled" };
 const post = (path, projectId, body) => api(path, { projectId, method: "POST", body: JSON.stringify(body) });
 
@@ -277,7 +278,9 @@ function JobDetail({ jobId, projectId }) {
     {job?.status === "completed" && (job.kind === "analysis"
       ? <IntelligenceOutput job={job} inspect={inspect} onSaved={reload} />
       : job.kind === "figure" ? <FigureJobOutput job={job} inspect={inspect} onSaved={next => { setSavedFigure(next); reload(); }} />
-        : <ReportOutput job={job} onReview={reload} />)}
+        : job.kind === "knowledge-graph" ? <Link className="btn"
+          to={scientificPath(job.reportId, "knowledge-graph") + "&version=" + job.id}>Open graph in report</Link>
+          : <ReportOutput job={job} onReview={reload} />)}
     {evidence && <EvidenceDialog entry={{ jobId, projectId: job?.projectId, ...evidence }}
       onClose={() => inspect(null)} onReview={reload} />}
   </>;

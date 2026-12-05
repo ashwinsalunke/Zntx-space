@@ -71,6 +71,23 @@ class KnowledgeGraphModelTest(unittest.TestCase):
         self.assertIsNone(exact_id("protein", "pubchem:2519"))
         self.assertEqual(exact_id("compound", "ChEBI:27732"), ("chebi", "CHEBI:27732"))
 
+    def test_known_structure_crosswalk_merges_exact_link_and_splits_conflicting_mapping(self):
+        graph = GraphBuilder()
+        same_cid = ("pubchem", "2519")
+        first = graph.add_node("compound", "Caffeine", "one", primary=("inchi", "RYYVLZVUVIJVGH-UHFFFAOYSA-N"),
+                               identifiers=[same_cid], validated_crosswalk=True)
+        self.assertEqual(graph.add_node("compound", "Compound in table", "two", primary=same_cid), first)
+        second = graph.add_node("compound", "Different structure", "three", primary=("inchi", "JVTAAEKCZFNVCJ-UWTATZPHSA-N"),
+                                identifiers=[same_cid], validated_crosswalk=True)
+        self.assertNotIn(graph.add_node("compound", "Unresolved table label", "four", primary=same_cid), (first, second))
+        self.assertTrue(graph.data()["warnings"])
+
+    def test_unidentified_pdf_keeps_its_document_type(self):
+        document = fixture()
+        document["result"].update(format="pdf", tables=[])
+        output = build_graph({"id": "r", "result": {}}, [document]).data()
+        self.assertEqual([node["kind"] for node in output["entities"]], ["document"])
+
     def test_gemini_candidates_require_an_exact_labeled_passage_and_stay_proposed(self):
         document = fixture()
         sentence = "The record lists cellulose as an excipient in Example batch. A separate statement ends here."

@@ -107,7 +107,9 @@ def add_reading(graph, anchor, node, reading, document, report):
 def add_document(graph, doc, report):
     data = doc["result"]
     original = data.get("source") or {}
-    kind = "dataset" if data.get("format") == "csv" else "paper"
+    kind = {"jats": "paper", "csv": "dataset"}.get(data.get("format"), "document")
+    if kind == "document" and any(exact_id("paper", f"{name}:{original[name]}") for name in ("doi", "pmid", "pmcid") if original.get(name)):
+        kind = "paper"
     identifiers = [exact_id(kind, f"{name}:{original[name]}") for name in ("doi", "pmid", "pmcid") if original.get(name)]
     identifiers = [item for item in identifiers if item]
     source = citation(doc)
@@ -140,7 +142,7 @@ def add_molecule(graph, row):
             names.append(cid)
         if chembl := exact_id("compound", "chembl:" + (source.get("chemblId") or "")):
             names.append(chembl)
-    graph.add_node("compound", row["title"], row["id"], primary=identity, identifiers=names,
+    graph.add_node("compound", row["title"], row["id"], primary=identity, identifiers=names, validated_crosswalk=bool(identity),
                    attributes={"structureJobId": row["id"], "formula": clean(result.get("formula"), 100),
                                "canonicalSmiles": clean(result.get("canonicalSmiles"), 420), "identityTrust": "rdkit-validated",
                                "source": {"sourceId": row["id"], "title": row["title"], "url": https(source.get("url")),

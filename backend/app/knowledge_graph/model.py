@@ -12,14 +12,14 @@ MAX_EVIDENCE = 640
 MAX_ALIASES = 960
 KINDS = frozenset({
     "drug", "compound", "disease", "phenotype", "gene", "protein", "target", "excipient", "formulation",
-    "paper", "trial", "method", "measurement", "statistic", "study", "outcome", "class", "claim", "dataset",
+    "paper", "trial", "method", "measurement", "statistic", "study", "outcome", "class", "claim", "dataset", "document",
 })
 RELATIONS = {
     "targets": ({"compound", "drug"}, {"protein", "target"}),
     "reported-indication": ({"drug", "compound", "formulation"}, {"disease", "phenotype"}),
     "chemical-class": ({"drug", "compound", "excipient"}, {"class"}),
     "contains-excipient": ({"formulation"}, {"excipient"}),
-    "reports-measurement": ({"paper", "trial", "study", "dataset"}, {"measurement"}),
+    "reports-measurement": ({"paper", "trial", "study", "dataset", "document"}, {"measurement"}),
     "investigates": ({"trial"}, {"drug", "compound", "formulation"}),
     "evaluates-outcome": ({"study", "trial", "paper"}, {"outcome"}),
     "uses-dataset": ({"statistic"}, {"dataset"}),
@@ -122,6 +122,7 @@ class GraphBuilder:
         self.names = {}
         self.edges = {}
         self.sources = {}
+        self.crosswalk = {}
         self.warnings = []
         self.omitted = 0
 
@@ -129,11 +130,14 @@ class GraphBuilder:
         if message not in self.warnings and len(self.warnings) < 16:
             self.warnings.append(message)
 
-    def add_node(self, kind, label, anchor, *, primary=None, identifiers=(), aliases=(), qualifier="", attributes=None):
+    def add_node(self, kind, label, anchor, *, primary=None, identifiers=(), aliases=(), qualifier="", attributes=None,
+                 validated_crosswalk=False):
         label, qualifier = clean(label), clean(qualifier)
         if kind not in KINDS or not label or not anchor:
             return None
-        identity = digest(VERSION, kind, primary or ("source", anchor), normalized(qualifier))
+        distinguishing = normalized(qualifier)
+        canonical = self.crosswalk.get((kind, primary, distinguishing)) if primary and not validated_crosswalk else None
+        identity = canonical or digest(VERSION, kind, primary or ("source", anchor), distinguishing)
         if identity not in self.nodes:
             if len(self.nodes) >= MAX_ENTITIES:
                 self.omitted += 1
@@ -143,6 +147,13 @@ class GraphBuilder:
         all_ids = [primary, *identifiers] if primary else identifiers
         for scheme, identifier in filter(None, all_ids):
             self.add_name(identity, scheme, identifier, kind)
+            if validated_crosswalk:
+                key = (kind, (scheme, identifier), distinguishing)
+                if key not in self.crosswalk:
+                    self.crosswalk[key] = identity
+                elif self.crosswalk[key] != identity:
+                    self.crosswalk[key] = None
+                    self.warn("Conflicting validated identifiers were kept as distinct structures.")
         for alias in [label, *aliases][:12]:
             if alias := clean(alias):
                 self.add_name(identity, "alias", alias, kind)

@@ -13,6 +13,7 @@ import {
 } from "../shared/scientific-data.js";
 
 const ScientificStatistics = lazy(() => import("./ScientificStatistics.jsx"));
+const KnowledgeGraph = lazy(() => import("./KnowledgeGraph.jsx"));
 
 const tabs = [
   ["overview", "Overview"], ["literature", "Literature"], ["chemistry", "Chemistry"],
@@ -412,7 +413,7 @@ export function ReportOutput({ job, onReview }) {
   const [params, setParams] = useSearchParams();
   const available = job.kind === "report" ? [
     ["overview", "Overview"], ["intelligence", "Research intelligence"], ["figure-intelligence", "Figure Intelligence"],
-    ...tabs.slice(1, 4), ["statistics", "Statistics"], ...tabs.slice(4),
+    ...tabs.slice(1, 4), ["statistics", "Statistics"], ["knowledge-graph", "Knowledge Graph"], ...tabs.slice(4),
   ] : tabs;
   const defaultTab = job.kind === "molecule" ? "chemistry" : "overview";
   const tab = available.some(([id]) => id === params.get("tab")) ? params.get("tab") : defaultTab;
@@ -453,6 +454,9 @@ export function ReportOutput({ job, onReview }) {
     "experimental-data": <ExperimentalData readings={readings} inspect={inspect} />,
     statistics: <Suspense fallback={<p className="science-hint" role="status">Loading statistics…</p>}>
       <ScientificStatistics key={job.id} report={job} docs={docs} />
+    </Suspense>,
+    "knowledge-graph": <Suspense fallback={<p className="science-hint" role="status">Loading Knowledge Graph…</p>}>
+      <KnowledgeGraph key={job.id} report={job} inspect={evidence => inspect({ evidence })} />
     </Suspense>,
     figures: <Figures docs={docs} labels={job.result.figureLabels || []} inspect={inspect} />,
     graphs: <Graphs readings={readings} inspect={inspect} />,

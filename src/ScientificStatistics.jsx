@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { BarChart3, Database, Download, FileText } from "lucide-react";
 import { api, download } from "./lib.js";
 import { scientificPath, useScienceQuery } from "./scientific-client.js";
@@ -368,10 +368,11 @@ function StatisticalResult({ run, path, projectId }) {
 
 export default function ScientificStatistics({ report, docs }) {
   const path = "/api/scientific/statistics/" + report.id;
+  const [params] = useSearchParams();
   const [refresh, setRefresh] = useState(0);
   const [datasetId, setDataset] = useState("");
   const [method, setMethod] = useState("descriptive");
-  const [analysisId, setAnalysis] = useState("");
+  const [analysisId, setAnalysis] = useState(() => /^[0-9a-f]{64}$/.test(params.get("analysis") || "") ? params.get("analysis") : "");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failure, setFailure] = useState("");

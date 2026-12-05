@@ -3,7 +3,7 @@ import asyncio
 from ..core import APIError, sha256
 from ..ranking import RankRequest
 from .extract import citation
-from .model import clean, https
+from .model import clean, https, normalized
 from .query import GraphView
 
 
@@ -13,6 +13,7 @@ async def literature_for(request, service, report, query):
     inputs = await asyncio.gather(*(jobs.get(owner, identity) for identity in report["result"]["documentIds"]))
     ranked_runs = await jobs.children(owner, report_id, "analysis", completed=True, limit=1)
     sources, entries, prior_ranks = {}, [], {}
+    matching_semantics = False
     for doc in inputs:
         if not doc or doc["project_id"] != project or doc["kind"] != "document":
             continue
@@ -24,6 +25,9 @@ async def literature_for(request, service, report, query):
     if ranked_runs:
         run = await jobs.get(owner, ranked_runs[0]["id"])
         if run and run["project_id"] == project:
+            queries = (run["result"].get("plan") or {}).get("queries") or []
+            matching_semantics = bool(queries and normalized(queries[0].get("query")) == normalized(query)
+                                      and (run["result"].get("retrieval") or {}).get("external") == "used")
             decisions = {item["studyId"]: item["decision"] for item in run["result"].get("screeningHistory", [])}
             for study in run["result"].get("studies", [])[:20]:
                 external = study.get("source") or {}
@@ -44,10 +48,14 @@ async def literature_for(request, service, report, query):
     data = RankRequest.model_validate({"workspace": owner, "project": sha256(project), "query": query,
                                        "studies": entries[:28], "external": False})
     ranked = (await request.app.state.ranks.rank(data))["ranks"]
-    ids = sorted(ranked, key=lambda identity: (-ranked[identity]["fused"], identity))
+    semantic_part = {identity: 1 / (60 + number) for identity, number in prior_ranks.items()
+                     if matching_semantics and type(number) is int and number > 0}
+    ids = sorted(ranked, key=lambda identity: (-ranked[identity]["fused"] - semantic_part.get(identity, 0), identity))
     ranked_sources = [{"source": sources[key], "rank": ranked[key], "previousSemanticRank": prior_ranks.get(key)}
-                      for key in ids[:8] if ranked[key]["fused"] > 0]
-    return ranked_sources, "keyword and local concept retrieval from linked sources"
+                      for key in ids[:8] if ranked[key]["fused"] > 0 or key in semantic_part]
+    method = ("keyword, local concepts and saved semantic ranks for this query" if semantic_part
+              else "keyword and local concept retrieval from linked sources")
+    return ranked_sources, method
 
 
 def evidence_paths(view, selected, *, allowed=None):
@@ -99,7 +107,7 @@ async def research(request, service, report, graph, token, selected, include_mem
                                             from_memory(request, service, report, token, {**selected, "q": query})
                                             if include_memory else asyncio.sleep(0, result=[]))
     records, method = literature
-    gaps = []
+    gaps, formulations = [], []
     for key in roots:
         candidates = [item for item in graph.adjacent[key] if item["review"] == "needs-review" or item["contradicts"]]
         candidate_ids = [item["id"] for item in candidates[:3]]
@@ -107,4 +115,14 @@ async def research(request, service, report, graph, token, selected, include_mem
         if proof:
             gaps.append({"entity": graph.entity(key), "reason": "This graph contains relationships needing source review or comparison.",
                          "evidence": proof, "edges": candidate_ids})
-    return {"paths": paths, "literature": records, "rankMethod": method, "memory": memory, "gaps": gaps}
+        established = [item for item in graph.adjacent[key] if item["established"] and not item["contradicts"]]
+        only_source = next((edge for edge in established if len({row["source"]["sourceId"] for row in graph.evidence[edge["id"]]
+                                                                if row["polarity"] == "supports"}) == 1), None)
+        if only_source:
+            gaps.append({"entity": graph.entity(key), "reason": "One relationship in this graph has a single supporting source record.",
+                         "evidence": graph.evidence[only_source["id"]][:1], "edges": [only_source["id"]]})
+        if graph.entities[key]["kind"] == "formulation":
+            rows = graph.pathways(key, 1, "contains-excipient")
+            formulations.append({"entity": graph.entity(key), "excipients": [path["steps"][0] for path in rows]})
+    return {"paths": paths, "literature": records, "rankMethod": method, "memory": memory, "gaps": gaps,
+            "formulations": formulations if len(formulations) >= 2 else []}

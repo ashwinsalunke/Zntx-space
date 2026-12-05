@@ -126,6 +126,11 @@ class GraphView:
         names = self.named(filters["q"], filters["kind"])
         start = filters["page"] * PAGE
         root = filters["root"] or next(iter(names), None)
+        if not filters["root"] and not filters["q"] and names:
+            root = max(names, key=lambda item: sum(
+                (not filters["predicate"] or edge["predicate"] == filters["predicate"])
+                and (not filters["review"] or edge["review"] == filters["review"]) for edge in self.adjacent[item]
+            ))
         selection = {"root": None, "nodes": [], "edges": [], "paths": [], "truncated": False}
         if root:
             selection = self.neighbors(root, filters["depth"], predicate=filters["predicate"], review=filters["review"])
