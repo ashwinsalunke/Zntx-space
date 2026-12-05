@@ -61,6 +61,8 @@ def serial_job(row, detail=False):
                   aiMode=inputs.get("aiMode", "off"), usage=row.get("usage_log") or [])
     if kind == "analysis":
         record.update(reportId=row["parent_id"], semanticMode=inputs["semanticMode"])
+    if kind == "knowledge-graph":
+        record["reportId"] = row["parent_id"]
     if kind == "figure":
         record.update(reportId=row["parent_id"], figureMode=inputs["options"]["mode"], selection=inputs["selection"],
                       sourceDocumentId=inputs["documentId"], revision=row["revision"])
@@ -120,7 +122,7 @@ class LostLease(Exception):
 
 class JobRunner:
     def __init__(self, settings, store: ScientificJobs, execute, *, native, kind=None, concurrency=2, deadline=120,
-                 delegate_ready=None):
+                 delegate_ready=None, publish_graph=None):
         self.jobs = store
         self.directory = settings.scientific_directory
         self.execute = execute
@@ -129,6 +131,7 @@ class JobRunner:
         self.concurrency = concurrency
         self.deadline = deadline
         self.delegate_ready = delegate_ready
+        self.publish_graph = publish_graph
         self.active = {}
         self.polling = None
         self.stopping = False
@@ -320,8 +323,12 @@ class JobRunner:
                     watch.result()
                     return
                 result = run.result()
-                await change({"status": "completed", "stage": "Complete", "progress": 100, "lease_until": None,
-                              "title": result.get("title") or claim["title"], "result": result})
+                if claim["kind"] == "knowledge-graph" and self.publish_graph:
+                    if not await self.publish_graph(current, result):
+                        raise LostLease
+                else:
+                    await change({"status": "completed", "stage": "Complete", "progress": 100, "lease_until": None,
+                                  "title": result.get("title") or claim["title"], "result": result})
         except LostLease:
             return
         except TimeoutError:

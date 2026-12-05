@@ -14,6 +14,7 @@ from .evidence import evidence_api
 from .europe_pmc import EuropePMC, europe_api
 from .intelligence import planning_api
 from .public_ai import PublicAI
+from .knowledge_graph.api import GraphAPI
 from .ranking import HybridRanker, rank_api
 from .science_api import ScienceAPI
 from .search_connector import ExternalSearch
@@ -75,6 +76,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             science = ScienceAPI(settings, services, private, app.state.ai) if own_jobs else None
             app.state.science = science if native_science else None
             app.state.statistics = StatisticsAPI(science) if native_science else None
+            app.state.graph = GraphAPI(science.knowledge_graph) if native_science else None
             if docking:
                 await docking.start()
             if science and science.base:
@@ -154,6 +156,8 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
                 result = await request.app.state.external_search.dispatch(request)
             if result is None and lower.startswith("api/scientific/statistics/") and request.app.state.statistics:
                 result = await request.app.state.statistics.dispatch(request, route.removesuffix("/").split("/", 3)[-1])
+            if result is None and lower.startswith("api/scientific/knowledge-graph/") and request.app.state.graph:
+                result = await request.app.state.graph.dispatch(request, route.removesuffix("/").split("/", 3)[-1])
             if result is None and lower.startswith("api/scientific/") and request.app.state.science:
                 result = await request.app.state.science.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)

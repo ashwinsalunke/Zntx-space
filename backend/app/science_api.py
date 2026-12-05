@@ -11,6 +11,7 @@ from .ai import private_credential
 from .config import INTERNAL_TOKEN, LOOPBACK, origin
 from .core import APIError, request_json, sha256, utc_now, workspace_token
 from .jobs import DELEGATED_KINDS, JOB_ID, PARSER_VERSION, SOURCE_BYTES, JobRunner, field, new_job, serial_job
+from .knowledge_graph.service import GraphService
 from .science_storage import ScientificJobs
 from .scientific_report import assemble_report, extraction_signature, report_inputs
 from .workspace import is_project
@@ -50,7 +51,8 @@ class ScienceAPI:
         self.native = settings.values.get("SCRAPETX_PYTHON_SCIENCE") == "1"
         self.runner = JobRunner(settings, self.store, self.run_job, native=bool(self.base),
                                 kind=None if self.native else "molecule", concurrency=2 if self.native else 1,
-                                delegate_ready=self.delegate_ready)
+                                delegate_ready=self.delegate_ready, publish_graph=self.publish_graph if self.native else None)
+        self.knowledge_graph = GraphService(self) if self.native else None
 
     @property
     def ai_enabled(self):
@@ -129,6 +131,8 @@ class ScienceAPI:
             return await self.molecule(row, progress)
         if row["kind"] == "report":
             return await assemble_report(row, self.store, self.ai, progress, usage)
+        if row["kind"] == "knowledge-graph":
+            return await self.knowledge_graph.run(row, progress, usage)
         packet = {key: row[key] for key in ("workspace_hash", "id", "attempt", "revision")}
         headers = {"X-Scrapetx-Internal": self.key}
         async with self.private.stream("POST", self.legacy + "/_private/scientific/execute", headers=headers, json=packet,
@@ -152,6 +156,9 @@ class ScienceAPI:
                     if update.get("type") == "progress" and type(update.get("progress")) is int and 0 <= update["progress"] <= 99:
                         await progress(update["progress"], field(update.get("stage"), 120))
             raise APIError(502, "The scientific compatibility processor did not return a complete result. Retry the job.")
+
+    async def publish_graph(self, row, result):
+        return await self.knowledge_graph.store.publish(row, result)
 
     async def status(self):
         try:

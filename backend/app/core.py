@@ -19,6 +19,7 @@ LOCAL_ORIGIN = re.compile(r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?\Z")
 PAID = re.compile(r"/api/ai/(?:generate|evidence)/?\Z", re.I)
 SCIENTIFIC = re.compile(r"/api/scientific/(?:reports|jobs/[a-f0-9]{64}/(?:figures|intelligence|retry))/?\Z")
 STATISTICS = re.compile(r"/api/scientific/statistics/[a-f0-9]{64}/analyses(?:/[a-f0-9]{64}/interpret)?/?\Z")
+KNOWLEDGE_GRAPH = re.compile(r"/api/scientific/knowledge-graph/[a-f0-9]{64}/versions(?:/[a-f0-9]{64}/research)?/?\Z")
 SECURITY_HEADERS = {
     b"x-content-type-options": b"nosniff",
     b"referrer-policy": b"strict-origin-when-cross-origin",
@@ -195,9 +196,10 @@ class PublicBoundary:
             paid = bool(PAID.fullmatch(path))
             science = request.method == "POST" and bool(SCIENTIFIC.fullmatch(path))
             statistics = request.method == "POST" and bool(STATISTICS.fullmatch(path))
+            graph = request.method == "POST" and bool(KNOWLEDGE_GRAPH.fullmatch(path))
             peer = request.client.host if request.client else "local"
-            family = "ai" if paid else "science" if science else "statistics" if statistics else "research"
-            if not self.admit((peer, family), paid or science or statistics, started):
+            family = "ai" if paid else "science" if science or graph else "statistics" if statistics else "research"
+            if not self.admit((peer, family), paid or science or statistics or graph, started):
                 await APIError(429, "Request limit reached. Please wait before trying again.").response()(scope, receive, guarded_send)
                 return
         try:

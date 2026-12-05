@@ -67,8 +67,10 @@ function sqliteOperations(directory) {
     figures: (workspace, project, parent) => all("SELECT " + SUMMARY + ",parent_id,json_extract(result,'$.attachments') AS attachments,json_extract(result,'$.source') AS source FROM " + TABLE
       + " WHERE workspace_hash=? AND project_id=? AND parent_id=? AND kind='figure' ORDER BY updated_at DESC LIMIT " + SCIENCE_MAX_WORKSPACE_JOBS, workspace, project, parent),
     usage: () => all("SELECT workspace_hash,status,input_bytes FROM " + TABLE + " LIMIT " + (SCIENCE_MAX_JOBS + 1)),
-    queued: (limit, skip = "") => all("SELECT * FROM " + TABLE + " WHERE status='queued' AND kind<>? ORDER BY created_at,id LIMIT ?", skip, limit),
-    expired: (timestamp, skip = "") => all("SELECT * FROM " + TABLE + " WHERE status='running' AND lease_until<=? AND kind<>? ORDER BY lease_until LIMIT 12", timestamp, skip),
+    queued: (limit, skip = "") => all("SELECT * FROM " + TABLE
+      + " WHERE status='queued' AND kind NOT IN (?,'knowledge-graph') ORDER BY created_at,id LIMIT ?", skip, limit),
+    expired: (timestamp, skip = "") => all("SELECT * FROM " + TABLE
+      + " WHERE status='running' AND lease_until<=? AND kind NOT IN (?,'knowledge-graph') ORDER BY lease_until LIMIT 12", timestamp, skip),
     create: (row) => {
       const fields = Object.keys(row);
       return one("INSERT INTO " + TABLE + " (" + fields.join(",") + ") VALUES (" + fields.map(() => "?").join(",")
@@ -133,8 +135,9 @@ function cloudOperations(options) {
       order: "updated_at.desc", limit: SCIENCE_MAX_WORKSPACE_JOBS,
     }),
     usage: () => request("GET", { select: "workspace_hash,status,input_bytes", limit: SCIENCE_MAX_JOBS + 1 }),
-    queued: (limit, skip) => request("GET", { status: "eq.queued", ...(skip ? { kind: "neq." + skip } : {}), order: "created_at.asc,id.asc", limit }),
-    expired: (timestamp, skip) => request("GET", { status: "eq.running", ...(skip ? { kind: "neq." + skip } : {}),
+    queued: (limit, skip) => request("GET", { status: "eq.queued", kind: skip ? "not.in.(knowledge-graph," + skip + ")" : "neq.knowledge-graph",
+      order: "created_at.asc,id.asc", limit }),
+    expired: (timestamp, skip) => request("GET", { status: "eq.running", kind: skip ? "not.in.(knowledge-graph," + skip + ")" : "neq.knowledge-graph",
       lease_until: "lte." + timestamp, order: "lease_until.asc", limit: 12 }),
     create: async (row) => (await request("POST", { on_conflict: "workspace_hash,id" }, row,
       "resolution=ignore-duplicates,return=representation"))[0] || null,

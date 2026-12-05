@@ -11,6 +11,10 @@ from .core import APIError, compact_json, utc_now
 
 SECRET = re.compile(r"sb_secret_[A-Za-z0-9_-]{16,}\Z")
 JOBS = "zntx_scientific_jobs"
+GRAPH_ROUTES = {
+    *("zntx_kg_" + record for record in ("versions", "entities", "names", "edges", "evidence", "reviews", "snapshots")),
+    "rpc/zntx_kg_publish", "rpc/zntx_kg_review", "rpc/zntx_kg_remove", "rpc/zntx_kg_snapshot",
+}
 MAX_JOBS = 300
 MAX_WORKSPACE_JOBS = 70
 SUMMARY = "id,project_id,kind,title,status,stage,progress,attempt,created_at,updated_at,error"
@@ -45,7 +49,7 @@ class ScientificRest:
         return cls(settings.values.get("SUPABASE_URL", ""), settings.values.get("SCIENTIFIC_SUPABASE_SECRET_KEY", ""), client)
 
     async def query(self, route, method="GET", params=None, data=None, prefer="return=representation"):
-        if route not in {"zntx_scientific_jobs", "zntx_scientific_embeddings", "zntx_statistics_artifacts",
+        if route not in GRAPH_ROUTES and route not in {"zntx_scientific_jobs", "zntx_scientific_embeddings", "zntx_statistics_artifacts",
                          "rpc/zntx_save_scientific_embeddings", "rpc/zntx_rank_scientific_embeddings"}:
             raise ValueError("Unknown scientific storage route.")
         try:
@@ -148,6 +152,17 @@ class ScientificJobs:
         if self.rest:
             return await self.rest.query(JOBS, params={"select": columns, "limit": MAX_JOBS + 1})
         return await self.sql(f"SELECT {columns} FROM {JOBS} LIMIT ?", (MAX_JOBS + 1,))
+
+    async def children(self, owner, parent, kind, *, completed=False, limit=12):
+        if self.rest:
+            params = {"workspace_hash": "eq." + owner, "parent_id": "eq." + parent, "kind": "eq." + kind,
+                      "select": SUMMARY, "order": "created_at.desc,id", "limit": limit}
+            if completed:
+                params["status"] = "eq.completed"
+            return await self.rest.query(JOBS, params=params)
+        status = " AND status='completed'" if completed else ""
+        return await self.sql(f"SELECT {SUMMARY} FROM {JOBS} WHERE workspace_hash=? AND parent_id=? AND kind=?{status} "
+                              "ORDER BY created_at DESC,id LIMIT ?", (owner, parent, kind, limit))
 
     async def create(self, row):
         now = utc_now()

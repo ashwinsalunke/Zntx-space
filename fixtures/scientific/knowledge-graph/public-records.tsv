@@ -1,0 +1,3 @@
+subject_type	subject	subject_id	subject_qualifier	subject_aliases	relation	object_type	object	object_id	object_qualifier	polarity	category	condition	organism	assay	value	unit	uncertainty	evidence	source_url
+compound	Imatinib	chembl:CHEMBL941		STI-571	targets	protein	ABL kinase domain	uniprot:P00520	Mus musculus	supports	observed	PDB 1IEP model	Mus musculus	X-ray diffraction				The 1IEP structure contains imatinib in complex with the mouse ABL kinase domain.	https://www.rcsb.org/structure/1IEP
+compound	Caffeine	chebi:27732		1,3,7-trimethylxanthine	chemical-class	class	Methylxanthine	record:methylxanthine		supports	externally-curated							ChEBI classifies caffeine as a trimethylxanthine.	https://www.ebi.ac.uk/chebi/CHEBI:27732
