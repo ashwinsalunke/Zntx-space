@@ -8,6 +8,8 @@ The [Figure Intelligence guide](scientific-vision.md) covers PDF region renderin
 
 The [Scientific Statistics guide](scientific-statistics.md) covers dataset preparation, statistical and pharmaceutical methods, source-linked plots, and reproducible exports from a completed report.
 
+The [Scientific Knowledge Graph guide](scientific-knowledge-graph.md) covers source-linked entities and relationships, reviews, snapshots, and graph-assisted research from a completed report.
+
 ## Local startup
 
 Set up the main FastAPI application with Node.js 22.13+ and Python 3.13. The full scientific environment adds layout-aware PDF extraction and RDKit. Minimal scientific requirements support JATS, CSV, TSV and supplied figures. On Windows, use WSL2 or Docker. [Python backend setup](python-backend.md#local-development)
@@ -80,4 +82,4 @@ With `BACKEND_TEST_PYTHON=1`, the scientific end-to-end check starts the Python 
 
 ## Next phases
 
-Reaction recognition, automated graph digitization, automatic study screening and pooling, and knowledge graphs are future work. The Statistics tab supports reviewer-screened meta-analysis. Supplemental acquisition uses explicitly supplied files. Originals remain on the app volume. Before scaling to multiple scientific workers, move originals to private shared object storage and implement distributed admission control.
+Reaction recognition, automated graph digitization, and automatic study screening and pooling are future work. The Statistics tab supports reviewer-screened meta-analysis and the Knowledge Graph tab links bounded report evidence. Supplemental acquisition uses explicitly supplied files. Originals remain on the app volume. Before scaling to multiple scientific workers, move originals to private shared object storage and implement distributed admission control.

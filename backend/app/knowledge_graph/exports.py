@@ -18,8 +18,11 @@ def public_value(value):
         return [public_value(item) for item in value]
     if isinstance(value, dict):
         allowed = redistributable(value.get("licenseUrl")) if "quote" in value else False
+        excluded = {"text"} if allowed else {"text", "quote"}
+        if not allowed and isinstance(value.get("record"), dict) and "subject" in value["record"] and "object" in value["record"]:
+            excluded.add("record")
         return {key: public_value(item) for key, item in value.items()
-                if key not in {"text"} and (key != "quote" or allowed)}
+                if key not in excluded}
     return value
 
 
@@ -27,8 +30,15 @@ def graph_export(view, meta, graph_id, selection=None):
     edges = selection["edges"] if selection is not None else sorted(view.edges)
     entities = selection["nodes"] if selection is not None else sorted(view.entities)
     decisions = selection.get("decisions", {}) if selection is not None else {}
+    nodes = []
+    for key in entities:
+        node = view.entity(key, detail=True)
+        if node["kind"] == "claim" and not redistributable(node["attributes"].get("source", {}).get("licenseUrl")):
+            node["label"] = "Claim " + node["id"][:10]
+            node["names"] = [name for name in node["names"] if name["namespace"] != "alias"]
+        nodes.append(node)
     return public_value({"versionId": graph_id, **meta, "selection": selection,
-                         "nodes": [view.entity(key, detail=True) for key in entities],
+                         "nodes": nodes,
                          "relationships": [{**view.edges[key], **decisions.get(key, {}), "evidence": view.evidence[key]} for key in edges]})
 
 

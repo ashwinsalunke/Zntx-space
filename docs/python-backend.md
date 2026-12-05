@@ -45,6 +45,8 @@ To serve the compiled UI and API together, run `npm run build && npm start`. Set
 
 Scientific Report's Statistics tab uses that same private processor. The full scientific requirements include the numerical libraries. [Statistics setup and supported methods](scientific-statistics.md)
 
+Scientific Report's Knowledge Graph tab uses Python-owned graph jobs, PostgreSQL or local SQLite, and existing research and document results. [Graph storage, API and supported inputs](scientific-knowledge-graph.md)
+
 ## Docker
 
 The Compose stack publishes only FastAPI. Its default endpoint is port 5180 on loopback. Express and the scientific processor stay on the Compose network. For a deployment, route the external HTTPS origin to FastAPI and set `APP_ORIGIN` to match. Provide the internal backend and scientific credentials through private runtime settings. Keep the container volume persistent alongside the chosen Supabase environment.
@@ -87,6 +89,8 @@ Existing connector, docking, image generation and optional recognition settings 
 Python reads existing workspace records from `.data/zntx.db`. The scientific database and local vector cache retain their files under `.data/scientific` by default. Docking uses the existing database and run directories under `.data/docking`. Python and Express share the original connector vault and key. Back up both together with the originals and generated assets on the private volume. On Supabase, the workspace adapter forwards the browser capability and publishable key so the existing row-level security policy applies. Scientific job and vector adapters use server-only PostgREST credentials, workspace and project scope, and revision checks on job updates.
 
 Apply the repository migrations in timestamp order. Phase 4 adds a server-only statistics artifacts table. The SQLite path creates `statistics.sqlite` under the existing scientific data directory. The statistics rollout was tested on a disposable local Supabase stack with the vector extension and scoped vector RPC. [Workspace records](../supabase/migrations/20261016095044_research_workspaces.sql) · [Scientific jobs](../supabase/migrations/20261203074735_scientific_processing_jobs.sql) · [Vectors and research intelligence](../supabase/migrations/20261203132627_scientific_research_intelligence.sql) · [Figures](../supabase/migrations/20261203150947_scientific_figure_intelligence.sql) · [Statistics](../supabase/migrations/20261204180139_scientific_statistics_artifacts.sql)
+
+Phase 5 adds scoped graph tables and graph publication, review and removal procedures. The SQLite tables live in `jobs.sqlite` so a graph and its completed job can publish in one transaction. [Knowledge Graph migration](../supabase/migrations/20261205031037_scientific_knowledge_graph.sql)
 
 ## Verification
 

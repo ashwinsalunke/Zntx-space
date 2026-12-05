@@ -1,0 +1,47 @@
+{
+  "synthetic.tsv": {
+    "entities": [
+      ["dataset", "synthetic.tsv"], ["compound", "Optical compound A"], ["protein", "Reference protein"],
+      ["protein", "Reference protein isoform 2"], ["class", "Optical references"], ["formulation", "Preparation A"],
+      ["formulation", "Preparation B"], ["excipient", "Reference filler"], ["trial", "Example trial"], ["drug", "Reference drug"],
+      ["disease", "Example condition"], ["phenotype", "Example phenotype"], ["study", "Screened study A"],
+      ["study", "Screened study B"], ["outcome", "Signal shift"], ["method", "Optical comparison"],
+      ["claim", "Recorded observations agree"], ["measurement", "Signal reading 7"], ["gene", "Reference gene"],
+      ["paper", "Optics fixture paper"], ["statistic", "Fixture mean"], ["dataset", "Fixture observations"],
+      ["compound", "Ambiguous label"], ["compound", "Ambiguous label"]
+    ],
+    "evidence": [
+      [2, "Optical compound A", "targets", "Reference protein", "supports"],
+      [3, "Optical compound A", "targets", "Reference protein", "contradicts"],
+      [4, "Optical compound A", "targets", "Reference protein isoform 2", "supports"],
+      [5, "Optical compound A", "chemical-class", "Optical references", "supports"],
+      [6, "Preparation A", "contains-excipient", "Reference filler", "supports"],
+      [7, "Preparation B", "contains-excipient", "Reference filler", "supports"],
+      [8, "Example trial", "investigates", "Reference drug", "supports"],
+      [9, "Reference drug", "reported-indication", "Example condition", "supports"],
+      [10, "Reference drug", "reported-indication", "Example phenotype", "supports"],
+      [11, "Screened study A", "evaluates-outcome", "Signal shift", "supports"],
+      [12, "Screened study A", "reports-method", "Optical comparison", "supports"],
+      [13, "Screened study A", "claim-evidence", "Recorded observations agree", "supports"],
+      [14, "Screened study B", "claim-evidence", "Recorded observations agree", "contradicts"],
+      [15, "Optical compound A", "reported-activity", "Signal reading 7", "supports"],
+      [16, "Reference gene", "encoded-protein", "Reference protein", "supports"],
+      [17, "Optics fixture paper", "reports-measurement", "Signal reading 7", "supports"],
+      [18, "Fixture mean", "uses-dataset", "Fixture observations", "supports"]
+    ],
+    "resolution": [["pubchem", "900000001", "Optical compound A"], ["alias", "Cal-A", "Optical compound A"],
+      ["uniprot", "P00001-2", "Reference protein isoform 2"], ["alias", "Batch A", "Preparation A"]],
+    "duplicates": [["Optical compound A", 1], ["Reference filler", 1], ["Recorded observations agree", 1], ["Ambiguous label", 2]],
+    "unsupportedLines": [19, 20]
+  },
+  "public-records.tsv": {
+    "entities": [["dataset", "public-records.tsv"], ["compound", "Imatinib"], ["protein", "ABL kinase domain"],
+      ["compound", "Caffeine"], ["class", "Methylxanthine"]],
+    "evidence": [[2, "Imatinib", "targets", "ABL kinase domain", "supports"],
+      [3, "Caffeine", "chemical-class", "Methylxanthine", "supports"]],
+    "resolution": [["alias", "STI-571", "Imatinib"], ["uniprot", "P00520", "ABL kinase domain"],
+      ["chebi", "CHEBI:27732", "Caffeine"]],
+    "duplicates": [["Imatinib", 1], ["Caffeine", 1]],
+    "unsupportedLines": []
+  }
+}

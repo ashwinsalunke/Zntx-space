@@ -23,6 +23,7 @@ let errors = "";
 const stageDirectory = process.env.SCIENTIFIC_STAGING_DIR;
 const dockingBinary = process.env.DOCKING_VERIFY_BINARY;
 const checkStatistics = usePythonApi && process.env.SCIENTIFIC_VERIFY_STATISTICS === "1";
+const checkGraph = usePythonApi && process.env.SCIENTIFIC_VERIFY_GRAPH === "1";
 
 function stagingConnection() {
   if (!stageDirectory) return null;
@@ -212,6 +213,57 @@ try {
   const study = analysis.result.studies[0];
   const reviewPath = "/api/scientific/jobs/" + analysis.id + "/screening/" + study.id;
   await call("PATCH", reviewPath, { decision: "review", reason: "Confirm synthetic report provenance" });
+  let graphRun;
+  if (checkGraph) {
+    const table = await readFile(join(root, "fixtures", "scientific", "knowledge-graph", "synthetic.tsv"));
+    const graphDoc = await completed((await call("POST", "/api/scientific/documents", {
+      authorized: true, files: [{ name: "synthetic.tsv", data: table.toString("base64") }],
+    }, { "Content-Type": SCIENCE_UPLOAD_TYPE })).id);
+    const graphReport = await completed((await call("POST", "/api/scientific/reports", {
+      title: "Graph integration fixture", documentIds: [document.id, graphDoc.id], moleculeIds: [molecule.id],
+    })).id);
+    const graphPath = "/api/scientific/knowledge-graph/" + graphReport.id + "/versions";
+    const start = await call("POST", graphPath, {});
+    await completed(start.id);
+    assert.equal((await call("POST", graphPath, {})).reused, true);
+    const base = graphPath + "/" + start.id;
+    const query = await call("GET", base + "?q=Optical+A&depth=2");
+    assert.equal(query.matches[0].label, "Optical compound A");
+    const conflict = query.edges.find(edge => edge.contradicts && edge.supports);
+    const receipt = await call("GET", base + "/edges/" + conflict.id);
+    assert.deepEqual(receipt.evidence.map(item => item.source.location.line).sort(), [2, 3]);
+    const evidence = await call("GET", base + "?q=Preparation+A");
+    const excipient = evidence.edges.find(edge => edge.predicate === "contains-excipient");
+    await call("POST", base + "/edges/" + excipient.id + "/reviews", {
+      revision: 0, decision: "verified", note: "Reviewed the exact synthetic source row",
+    });
+    const snapshot = await call("POST", base + "/snapshots", { root: evidence.root, label: "Reviewed fixture", shared: true });
+    const saved = await call("GET", base + "/snapshots/" + snapshot.id);
+    assert.equal(saved.edges.find(edge => edge.id === excipient.id).review, "verified");
+    const retrieval = await call("POST", base + "/research", { q: "Preparation A", depth: 2 });
+    assert.ok(retrieval.paths?.[0].steps[0].evidence?.[0].source.location.line);
+    const denied = await fetch(origin + base, { headers: { "X-Workspace-Token": randomBytes(32).toString("hex") } });
+    assert.equal(denied.status, 404);
+    await denied.body?.cancel();
+    const file = await call("GET", base + "/export");
+    assert.ok(file.nodes.some(node => node.attributes.structureJobId === molecule.id));
+    assert.ok(file.relationships.every(edge => edge.evidence.length));
+    if (process.env.SCIENTIFIC_BENCH_GRAPH === "1") {
+      const timings = [];
+      for (let batch = 0; batch < 4; batch++) {
+        timings.push(...await Promise.all(Array.from({ length: 8 }, async () => {
+          const start = performance.now();
+          const result = await call("GET", base + "?q=Optical+A&depth=3");
+          assert.ok(result.edges.length && result.nodes.length <= 44);
+          return performance.now() - start;
+        })));
+      }
+      timings.sort((a, b) => a - b);
+      console.log("GRAPH BENCHMARK " + JSON.stringify({ storage: cloud ? "Local PostgREST" : "SQLite", requests: timings.length,
+        concurrency: 8, medianMs: Number(((timings[15] + timings[16]) / 2).toFixed(2)), p95Ms: Number(timings[30].toFixed(2)) }));
+    }
+    graphRun = { base, snapshot: snapshot.id, edge: excipient.id };
+  }
   const figureUpload = await call("POST", "/api/scientific/documents", {
     authorized: true, files: [{
       name: "methylxanthines-2016-fig1.png",
@@ -267,6 +319,20 @@ try {
       });
       assert.ok([401, 403].includes(direct.status), "Browser credentials must lack direct statistics-table privileges.");
       await direct.body?.cancel();
+    }
+    if (checkGraph) {
+      const deny = await fetch(cloud.SUPABASE_URL + "/rest/v1/zntx_kg_entities?select=id", {
+        headers: { apikey: cloud.SUPABASE_PUBLISHABLE_KEY, "X-Workspace-Token": workspace },
+      });
+      assert.ok([401, 403, 404].includes(deny.status), "Browser keys must lack direct graph-table access.");
+      await deny.body?.cancel();
+      const rpc = await fetch(cloud.SUPABASE_URL + "/rest/v1/rpc/zntx_kg_review", {
+        method: "POST", headers: { apikey: cloud.SUPABASE_PUBLISHABLE_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_owner: "0".repeat(64), p_version: "0".repeat(64), p_edge: "0".repeat(64),
+          p_revision: 0, p_decision: "verified", p_note: "Synthetic authorization fixture" }),
+      });
+      assert.ok([401, 403, 404].includes(rpc.status), "Graph mutation RPCs must be private.");
+      await rpc.body?.cancel();
     }
     const vectors = createIntelligenceVectors({ directory: staging, env: cloud });
     const scope = { workspace: createHash("sha256").update(workspace).digest("hex"), project: createHash("sha256").update(projectId).digest("hex") };
@@ -333,6 +399,13 @@ try {
     assert.equal(bytes.slice(0, 2).toString(), "PK");
     assert.deepEqual(Buffer.from(await (await bundle()).arrayBuffer()), bytes);
     console.log("PASS: statistical computation, document and row evidence, scoped access, persistent analyses and repeatable ZIP exports.");
+  }
+  if (graphRun) {
+    const snapshot = await call("GET", graphRun.base + "/snapshots/" + graphRun.snapshot);
+    assert.equal(snapshot.edges.find(edge => edge.id === graphRun.edge).review, "verified");
+    const reviewed = await call("GET", graphRun.base + "/edges/" + graphRun.edge);
+    assert.equal(reviewed.reviews[0].decision, "verified");
+    console.log("PASS: graph publication, evidence and contradictions, version reuse, reviewed snapshots, scoped export and restart.");
   }
   assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
   assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");

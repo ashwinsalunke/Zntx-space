@@ -34,7 +34,7 @@ All routes are under `/api/scientific/knowledge-graph/{reportId}` with the exist
 | `GET /versions/{id}/edges/{edgeId}` · `POST /versions/{id}/edges/{edgeId}/reviews` | Evidence for both polarities. Append a verification decision or a correction note against the latest revision. |
 | `GET/POST /versions/{id}/snapshots` · `GET/DELETE /versions/{id}/snapshots/{snapshotId}` | Inspect and version a filtered selection. Making a snapshot available to other projects requires explicit opt-in. |
 | `GET /versions/{id}/export?format=json\|csv` | Evidence-linked graph export. Include source licenses and omit externally restricted passages from redistribution. |
-| `GET /versions/{id}/research` | Return graph evidence paths, hybrid-ranked literature and limited-coverage research gaps. Same-workspace memory is opt-in and requires read access to the source project. |
+| `POST /versions/{id}/research` | Return graph evidence paths, hybrid-ranked literature and limited-coverage research gaps. Same-workspace memory is opt-in and requires read access to the source project. |
 | `DELETE /versions/{id}` | Remove graph data and snapshots. Source documents and other jobs keep their own lifecycle. |
 
 ## Acceptance criteria
