@@ -112,7 +112,11 @@ class Dataset:
 
 def numbers(series, field):
     require(bool(series.str.fullmatch(NUMBER).all()), f"The {field} field contains nonnumeric values.")
-    values = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
+    # Use round-trip float parsing and distinguish literal zeros from underflow.
+    values = series.to_numpy(dtype=float)
+    tiny = series.iloc[np.flatnonzero(np.abs(values) < 1e-90)]
+    require(not any(re.search(r"[1-9]", cell.lower().split("e")[0]) for cell in tiny),
+            f"The {field} field contains a nonzero value below 1e-90. Rescale the data and units.")
     require(bool(np.isfinite(values).all() and (np.abs(values) <= MAX_ABS_VALUE).all()),
             f"The {field} field contains values outside the supported numeric range.")
     return values
