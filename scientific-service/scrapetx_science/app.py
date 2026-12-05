@@ -9,7 +9,7 @@ import sys
 from fastapi import FastAPI, HTTPException, Request
 from starlette.requests import ClientDisconnect
 
-from .limits import MAX_REQUEST_BYTES, PARSER_VERSION
+from .limits import MAX_REQUEST_BYTES, PARSER_VERSION, STATISTICS_VERSION
 from .recognizer import model_available
 
 
@@ -18,6 +18,8 @@ def create_app(token=None, *, processing_timeout=45, recognition_timeout=82):
     secret = os.environ.get("SCIENTIFIC_SERVICE_TOKEN", "") if token is None else token
     workers = asyncio.Semaphore(2)
     vision_worker = asyncio.Semaphore(1)
+    statistics_worker = asyncio.Semaphore(1)
+    statistics_enabled = all(importlib.util.find_spec(name) is not None for name in ("numpy", "scipy", "pandas", "statsmodels"))
     recognition_python = os.environ.get("SCIENTIFIC_RECOGNITION_PYTHON", "")
     recognition_home = os.environ.get("SCIENTIFIC_RECOGNITION_HOME", "")
 
@@ -42,6 +44,7 @@ def create_app(token=None, *, processing_timeout=45, recognition_timeout=82):
             "rdkit": importlib.util.find_spec("rdkit") is not None,
             "figureRegions": importlib.util.find_spec("pdfplumber") is not None,
             "chemicalRecognition": recognition_ready(),
+            "statistics": STATISTICS_VERSION if statistics_enabled else None,
         }
 
     async def invoke(operation, request):
@@ -49,9 +52,11 @@ def create_app(token=None, *, processing_timeout=45, recognition_timeout=82):
         if request.headers.get("content-type", "").split(";", 1)[0] != "application/json":
             raise HTTPException(415, "Use application/json.")
         recognition = operation == "recognize"
-        pool = vision_worker if recognition else workers
+        pool = {"recognize": vision_worker, "statistics": statistics_worker}.get(operation, workers)
         if recognition and not recognition_ready():
             raise HTTPException(503, "Configure the optional CPU recognition worker and its approved model.")
+        if operation == "statistics" and not statistics_enabled:
+            raise HTTPException(503, "Install the statistics requirements in the private scientific service.")
         if pool.locked():
             raise HTTPException(429, "Scientific processing is busy. Retry shortly.")
         async with pool:
@@ -122,6 +127,10 @@ def create_app(token=None, *, processing_timeout=45, recognition_timeout=82):
     @app.post("/v1/recognize-figure")
     async def recognize_figure(request: Request):
         return await invoke("recognize", request)
+
+    @app.post("/v1/statistics")
+    async def statistics(request: Request):
+        return await invoke("statistics", request)
 
     return app
 

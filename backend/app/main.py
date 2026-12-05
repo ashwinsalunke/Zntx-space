@@ -17,6 +17,7 @@ from .public_ai import PublicAI
 from .ranking import HybridRanker, rank_api
 from .science_api import ScienceAPI
 from .search_connector import ExternalSearch
+from .statistics_api import StatisticsAPI
 from .workspace import PostgrestWorkspace, WorkspaceStore, workspace_api
 
 PROVIDERS = ["Crossref", "Europe PMC", "PubMed", "PubChem", "ChEMBL", "ClinicalTrials.gov", "openFDA"]
@@ -73,6 +74,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             own_jobs = native_science or settings.values.get("SCRAPETX_PYTHON_MOLECULES") == "1"
             science = ScienceAPI(settings, services, private, app.state.ai) if own_jobs else None
             app.state.science = science if native_science else None
+            app.state.statistics = StatisticsAPI(science) if native_science else None
             if docking:
                 await docking.start()
             if science and science.base:
@@ -150,6 +152,8 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
                 result = await request.app.state.connections.dispatch(request, lower.split("/", 2)[-1])
             if result is None and lower == "api/google-search/search" and request.method in {"GET", "HEAD"} and request.app.state.external_search:
                 result = await request.app.state.external_search.dispatch(request)
+            if result is None and lower.startswith("api/scientific/statistics/") and request.app.state.statistics:
+                result = await request.app.state.statistics.dispatch(request, route.removesuffix("/").split("/", 3)[-1])
             if result is None and lower.startswith("api/scientific/") and request.app.state.science:
                 result = await request.app.state.science.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)

@@ -30,6 +30,9 @@ def main():
         elif sys.argv[1] == "molecule":
             from .molecule import calculate_molecule
             output = calculate_molecule(payload)
+        elif sys.argv[1] == "statistics":
+            from .statistics_engine import analyze
+            output = analyze(payload)
         else:
             raise ValueError()
         encoded = json.dumps({"result": output}, ensure_ascii=False, allow_nan=False).encode("utf-8")

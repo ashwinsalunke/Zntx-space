@@ -18,6 +18,7 @@ TOKEN = re.compile(r"[a-f0-9]{64}\Z")
 LOCAL_ORIGIN = re.compile(r"http://(?:localhost|127\.0\.0\.1)(?::\d+)?\Z")
 PAID = re.compile(r"/api/ai/(?:generate|evidence)/?\Z", re.I)
 SCIENTIFIC = re.compile(r"/api/scientific/(?:reports|jobs/[a-f0-9]{64}/(?:figures|intelligence|retry))/?\Z")
+STATISTICS = re.compile(r"/api/scientific/statistics/[a-f0-9]{64}/analyses(?:/[a-f0-9]{64}/interpret)?/?\Z")
 SECURITY_HEADERS = {
     b"x-content-type-options": b"nosniff",
     b"referrer-policy": b"strict-origin-when-cross-origin",
@@ -193,8 +194,10 @@ class PublicBoundary:
                 return
             paid = bool(PAID.fullmatch(path))
             science = request.method == "POST" and bool(SCIENTIFIC.fullmatch(path))
+            statistics = request.method == "POST" and bool(STATISTICS.fullmatch(path))
             peer = request.client.host if request.client else "local"
-            if not self.admit((peer, "ai" if paid else "science" if science else "research"), paid or science, started):
+            family = "ai" if paid else "science" if science else "statistics" if statistics else "research"
+            if not self.admit((peer, family), paid or science or statistics, started):
                 await APIError(429, "Request limit reached. Please wait before trying again.").response()(scope, receive, guarded_send)
                 return
         try:

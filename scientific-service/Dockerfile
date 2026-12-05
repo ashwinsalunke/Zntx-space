@@ -1,7 +1,7 @@
 FROM python:3.13-slim-bookworm
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-COPY requirements.txt requirements-full.txt ./
+COPY requirements.txt requirements-full.txt requirements-statistics.txt ./
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade zlib1g libpam0g libpam-modules libpam-modules-bin libpam-runtime \
     && rm -rf /var/lib/apt/lists/*

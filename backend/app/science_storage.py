@@ -45,7 +45,7 @@ class ScientificRest:
         return cls(settings.values.get("SUPABASE_URL", ""), settings.values.get("SCIENTIFIC_SUPABASE_SECRET_KEY", ""), client)
 
     async def query(self, route, method="GET", params=None, data=None, prefer="return=representation"):
-        if route not in {"zntx_scientific_jobs", "zntx_scientific_embeddings",
+        if route not in {"zntx_scientific_jobs", "zntx_scientific_embeddings", "zntx_statistics_artifacts",
                          "rpc/zntx_save_scientific_embeddings", "rpc/zntx_rank_scientific_embeddings"}:
             raise ValueError("Unknown scientific storage route.")
         try:
