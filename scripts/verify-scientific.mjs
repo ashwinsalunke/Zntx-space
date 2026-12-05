@@ -22,6 +22,7 @@ let apiProcess, scientificProcess, gatewayProcess;
 let errors = "";
 const stageDirectory = process.env.SCIENTIFIC_STAGING_DIR;
 const dockingBinary = process.env.DOCKING_VERIFY_BINARY;
+const checkStatistics = usePythonApi && process.env.SCIENTIFIC_VERIFY_STATISTICS === "1";
 
 function stagingConnection() {
   if (!stageDirectory) return null;
@@ -120,9 +121,14 @@ try {
     return response.json();
   };
   const ready = async () => eventually(async () => {
+    const legacy = await fetch("http://127.0.0.1:" + apiPort + "/api/health", {
+      headers: usePythonApi ? { "X-Scrapetx-Internal": credential } : {},
+    }).catch(() => null);
+    await legacy?.body?.cancel();
+    if (!legacy?.ok) return false;
     const status = await call("GET", "/api/scientific/status").catch(() => null);
     return status?.ready && status;
-  }, "The scientific services did not become ready. Install scientific-service/requirements-full.txt.");
+  }, "The application services or scientific processor did not become ready.");
   async function completed(id) {
     return eventually(async () => {
       const job = await call("GET", "/api/scientific/jobs/" + id);
@@ -155,6 +161,40 @@ try {
   assert.equal(calculated.result.formula, "C2H6O");
   const report = await call("POST", "/api/scientific/reports", { title: "Synthetic verification", documentIds: [document.id], moleculeIds: [molecule.id] });
   await completed(report.id);
+  const statisticsPath = "/api/scientific/statistics/" + report.id;
+  let savedStatistics;
+  if (checkStatistics) {
+    const fixture = await readFile(join(root, "fixtures", "scientific", "statistics", "profiles.csv"));
+    const dataset = await call("POST", statisticsPath + "/datasets", {
+      source: "upload", name: "profiles.csv", authorized: true, data: fixture.toString("base64"),
+    });
+    assert.equal(dataset.source.sha256, createHash("sha256").update(fixture).digest("hex"));
+    const spec = { method: "calibration", columns: { x: "time", y: "signal" },
+      units: { x: "mg/L", y: "AU" }, options: { unknownSignal: 6 } };
+    const request = { datasetId: dataset.id, spec };
+    savedStatistics = await call("POST", statisticsPath + "/analyses", request);
+    assert.ok(Math.abs(savedStatistics.result.metrics.find(item => item.id === "inverse").value - 2.5) < 1e-12);
+    const duplicate = await call("POST", statisticsPath + "/analyses", request);
+    assert.equal(duplicate.id, savedStatistics.id);
+    assert.equal(duplicate.reused, true);
+    const original = await call("GET", statisticsPath + "/datasets/" + dataset.id + "/rows/2");
+    assert.deepEqual([original.locator.line, original.cells.signal], [4, "5"]);
+    const imported = await call("POST", statisticsPath + "/datasets", { source: "document", documentId: document.id });
+    assert.equal(imported.source.documentId, document.id);
+    const batch = await call("POST", statisticsPath + "/analyses", { datasetId: imported.id,
+      spec: { method: "descriptive", columns: { y: "value" }, filters: [{ column: "metric", value: "Transmission" }] },
+    });
+    const mean = batch.result.metrics.find(item => item.id === "g1-mean");
+    assert.deepEqual([mean.value, mean.unit], [67, "%"]);
+    const evidence = await call("GET", statisticsPath + "/datasets/" + imported.id + "/rows/" + batch.result.preprocessing.usedRows[0]);
+    assert.equal(evidence.locator.location.fileName, "calibration.csv");
+    assert.equal(evidence.locator.location.line, 2);
+    const foreign = await fetch(origin + statisticsPath + "/analyses/" + savedStatistics.id, {
+      headers: { "X-Workspace-Token": randomBytes(32).toString("hex"), "X-Research-Project": projectId },
+    });
+    assert.equal(foreign.status, 404);
+    await foreign.body?.cancel();
+  }
   const differentProject = randomUUID();
   await call("PUT", "/api/records/projects/" + differentProject, { type: "research-project", title: "Other verification scope" });
   assert.deepEqual((await call("GET", "/api/scientific/jobs", null, { "X-Research-Project": differentProject })).jobs, []);
@@ -221,6 +261,13 @@ try {
     });
     assert.ok([401, 403].includes(browserRequest.status), "Browser credentials must lack direct scientific-table privileges.");
     await browserRequest.body?.cancel();
+    if (checkStatistics) {
+      const direct = await fetch(cloud.SUPABASE_URL + "/rest/v1/zntx_statistics_artifacts?select=id", {
+        headers: { apikey: cloud.SUPABASE_PUBLISHABLE_KEY, "X-Workspace-Token": workspace },
+      });
+      assert.ok([401, 403].includes(direct.status), "Browser credentials must lack direct statistics-table privileges.");
+      await direct.body?.cancel();
+    }
     const vectors = createIntelligenceVectors({ directory: staging, env: cloud });
     const scope = { workspace: createHash("sha256").update(workspace).digest("hex"), project: createHash("sha256").update(projectId).digest("hex") };
     const signature = "e".repeat(64), keys = ["1".repeat(64), "2".repeat(64)];
@@ -275,6 +322,18 @@ try {
   }
   await ready();
   assert.equal((await call("GET", "/api/scientific/jobs/" + report.id)).result.documentIds[0], document.id);
+  if (checkStatistics) {
+    const found = await call("GET", statisticsPath + "/analyses/" + savedStatistics.id);
+    assert.deepEqual(found.result, savedStatistics.result);
+    const endpoint = origin + statisticsPath + "/analyses/" + found.id + "/export";
+    const bundle = () => fetch(endpoint, { headers: { "X-Workspace-Token": workspace, "X-Research-Project": projectId } });
+    const download = await bundle();
+    assert.equal(download.headers.get("content-type"), "application/zip");
+    const bytes = Buffer.from(await download.arrayBuffer());
+    assert.equal(bytes.slice(0, 2).toString(), "PK");
+    assert.deepEqual(Buffer.from(await (await bundle()).arrayBuffer()), bytes);
+    console.log("PASS: statistical computation, document and row evidence, scoped access, persistent analyses and repeatable ZIP exports.");
+  }
   assert.equal((await call("GET", intelligencePath)).jobs[0].id, analysis.id);
   assert.equal((await call("GET", "/api/scientific/jobs/" + analysis.id)).result.screeningHistory[0].decision, "review");
   assert.ok((await call("GET", path)).jobs.some(job => job.attachments[0]?.label === "Caffeine"));

@@ -30,6 +30,8 @@ Phase 4 builds on FastAPI as the primary backend and Express as the private comp
 
 **Scientific Report** processes authorized JATS XML, PDFs and supplementary datasets using a private Python service. It retains source locations for extracted values and figures, provides RDKit calculations and builds interactive graphs from selected evidence. See the [scientific processing setup and verification guide](docs/scientific-processing.md).
 
+**Scientific Statistics** opens inside a completed Scientific Report. Import measured observations or upload a CSV or TSV, run a Python analysis, inspect the contributing rows and export a reproducible result. [Supported methods, deployment and validation](docs/scientific-statistics.md)
+
 ## Research tools
 
 The home search offers 13 source shortcuts in a horizontal rail, with Show all to expand it. The tool selector opens Deep Research, a systematic screening project, an evidence report, or biomedical search. Recently saved sources link back to their originals. Recent search queries can be permanently deleted individually (including duplicate history entries), or cleared together, without deleting saved sources.
@@ -63,7 +65,7 @@ The Integrations page provides SerpAPI account-key validation, Zotero incrementa
 
 ## Workspace storage
 
-Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` and apply the SQL migration in `supabase/migrations/`. Supabase RLS isolates browser workspaces using a random 256-bit capability token; only its SHA-256 hash is stored in the table. No service-role key is required. Keys stay out of URLs and source control.
+Set `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` and apply the migrations in `supabase/migrations/`. Supabase RLS isolates browser workspaces using a random 256-bit capability token. The browser records table stores its SHA-256 hash. Hosted scientific jobs and statistics also use a server-only Supabase secret. Keep keys in private environment settings. [Database setup](docs/python-backend.md#database-and-storage)
 
 Export backups before clearing browser storage. Possession of the private workspace key grants access; this model does not provide named-user accounts or recovery. PDFs stay in browser memory unless you explicitly send extracted passages to your configured AI provider. Saved text, papers, projects, and chats use the configured workspace database.
 

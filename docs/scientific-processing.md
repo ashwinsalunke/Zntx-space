@@ -6,6 +6,8 @@ The [Research intelligence guide](scientific-intelligence.md) covers analysis fr
 
 The [Figure Intelligence guide](scientific-vision.md) covers PDF region rendering, structure recognition and editing, source-reviewed report attachments, and graph digitization.
 
+The [Scientific Statistics guide](scientific-statistics.md) covers dataset preparation, statistical and pharmaceutical methods, source-linked plots, and reproducible exports from a completed report.
+
 ## Local startup
 
 Set up the main FastAPI application with Node.js 22.13+ and Python 3.13. The full scientific environment adds layout-aware PDF extraction and RDKit. Minimal scientific requirements support JATS, CSV, TSV and supplied figures. On Windows, use WSL2 or Docker. [Python backend setup](python-backend.md#local-development)
@@ -78,4 +80,4 @@ With `BACKEND_TEST_PYTHON=1`, the scientific end-to-end check starts the Python 
 
 ## Next phases
 
-Reaction recognition, automated graph digitization, automated meta-analysis and knowledge graphs are future work. Supplemental acquisition uses explicitly supplied files. Originals remain on the app volume. Before scaling to multiple scientific workers, move originals to private shared object storage and implement distributed admission control.
+Reaction recognition, automated graph digitization, automatic study screening and pooling, and knowledge graphs are future work. The Statistics tab supports reviewer-screened meta-analysis. Supplemental acquisition uses explicitly supplied files. Originals remain on the app volume. Before scaling to multiple scientific workers, move originals to private shared object storage and implement distributed admission control.
