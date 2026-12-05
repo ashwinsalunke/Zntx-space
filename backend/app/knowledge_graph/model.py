@@ -117,7 +117,9 @@ def finite_number(value):
 
 
 class GraphBuilder:
-    def __init__(self):
+    def __init__(self, *, kinds=KINDS, relations=RELATIONS):
+        self.kinds = kinds
+        self.relations = relations
         self.nodes = {}
         self.names = {}
         self.edges = {}
@@ -133,7 +135,7 @@ class GraphBuilder:
     def add_node(self, kind, label, anchor, *, primary=None, identifiers=(), aliases=(), qualifier="", attributes=None,
                  validated_crosswalk=False):
         label, qualifier = clean(label), clean(qualifier)
-        if kind not in KINDS or not label or not anchor:
+        if kind not in self.kinds or not label or not anchor:
             return None
         distinguishing = normalized(qualifier)
         canonical = self.crosswalk.get((kind, primary, distinguishing)) if primary and not validated_crosswalk else None
@@ -168,7 +170,8 @@ class GraphBuilder:
     def add_edge(self, subject, relation, object_, evidence, *, polarity="supports", category="observed", method="linked-record",
                  status="source-matched", context=None):
         left, right = self.nodes.get(subject), self.nodes.get(object_)
-        if (not left or not right or subject == object_ or not valid_pair(left["kind"], relation, right["kind"])
+        pair = self.relations.get(relation)
+        if (not left or not right or subject == object_ or not pair or left["kind"] not in pair[0] or right["kind"] not in pair[1]
                 or not evidence.get("sourceId") or category not in DATA_KINDS or polarity not in {"supports", "contradicts"}):
             self.omitted += 1
             return

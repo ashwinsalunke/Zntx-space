@@ -15,6 +15,9 @@ GRAPH_ROUTES = {
     *("zntx_kg_" + record for record in ("versions", "entities", "names", "edges", "evidence", "reviews", "snapshots")),
     "rpc/zntx_kg_publish", "rpc/zntx_kg_review", "rpc/zntx_kg_remove", "rpc/zntx_kg_snapshot",
 }
+LAB_ROUTES = {
+    "zntx_lab_members", "zntx_lab_records", "zntx_lab_revisions", "rpc/zntx_lab_member_change", "rpc/zntx_lab_commit", "rpc/zntx_lab_heads",
+}
 MAX_JOBS = 300
 MAX_WORKSPACE_JOBS = 70
 SUMMARY = "id,project_id,kind,title,status,stage,progress,attempt,created_at,updated_at,error"
@@ -49,7 +52,7 @@ class ScientificRest:
         return cls(settings.values.get("SUPABASE_URL", ""), settings.values.get("SCIENTIFIC_SUPABASE_SECRET_KEY", ""), client)
 
     async def query(self, route, method="GET", params=None, data=None, prefer="return=representation"):
-        if route not in GRAPH_ROUTES and route not in {"zntx_scientific_jobs", "zntx_scientific_embeddings", "zntx_statistics_artifacts",
+        if route not in GRAPH_ROUTES and route not in LAB_ROUTES and route not in {"zntx_scientific_jobs", "zntx_scientific_embeddings", "zntx_statistics_artifacts",
                          "rpc/zntx_save_scientific_embeddings", "rpc/zntx_rank_scientific_embeddings"}:
             raise ValueError("Unknown scientific storage route.")
         try:

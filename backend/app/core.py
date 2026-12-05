@@ -20,6 +20,7 @@ PAID = re.compile(r"/api/ai/(?:generate|evidence)/?\Z", re.I)
 SCIENTIFIC = re.compile(r"/api/scientific/(?:reports|jobs/[a-f0-9]{64}/(?:figures|intelligence|retry))/?\Z")
 STATISTICS = re.compile(r"/api/scientific/statistics/[a-f0-9]{64}/analyses(?:/[a-f0-9]{64}/interpret)?/?\Z")
 KNOWLEDGE_GRAPH = re.compile(r"/api/scientific/knowledge-graph/[a-f0-9]{64}/versions(?:/[a-f0-9]{64}/research)?/?\Z")
+LAB_ASSISTANT = re.compile(r"/api/lab/projects/[a-z0-9_-]{1,128}/records/[a-f0-9]{32}/assistant/?\Z", re.I)
 SECURITY_HEADERS = {
     b"x-content-type-options": b"nosniff",
     b"referrer-policy": b"strict-origin-when-cross-origin",
@@ -194,12 +195,13 @@ class PublicBoundary:
                 await APIError(403, "Requests must come from this application’s origin.").response()(scope, receive, guarded_send)
                 return
             paid = bool(PAID.fullmatch(path))
+            lab_assistant = request.method == "POST" and bool(LAB_ASSISTANT.fullmatch(path))
             science = request.method == "POST" and bool(SCIENTIFIC.fullmatch(path))
             statistics = request.method == "POST" and bool(STATISTICS.fullmatch(path))
             graph = request.method == "POST" and bool(KNOWLEDGE_GRAPH.fullmatch(path))
             peer = request.client.host if request.client else "local"
-            family = "ai" if paid else "science" if science or graph else "statistics" if statistics else "research"
-            if not self.admit((peer, family), paid or science or statistics or graph, started):
+            family = "ai" if paid or lab_assistant else "science" if science or graph else "statistics" if statistics else "research"
+            if not self.admit((peer, family), paid or science or statistics or graph or lab_assistant, started):
                 await APIError(429, "Request limit reached. Please wait before trying again.").response()(scope, receive, guarded_send)
                 return
         try:

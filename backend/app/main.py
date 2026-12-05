@@ -15,6 +15,7 @@ from .europe_pmc import EuropePMC, europe_api
 from .intelligence import planning_api
 from .public_ai import PublicAI
 from .knowledge_graph.api import GraphAPI
+from .lab.api import LabAPI
 from .ranking import HybridRanker, rank_api
 from .science_api import ScienceAPI
 from .search_connector import ExternalSearch
@@ -77,6 +78,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             app.state.science = science if native_science else None
             app.state.statistics = StatisticsAPI(science) if native_science else None
             app.state.graph = GraphAPI(science.knowledge_graph) if native_science else None
+            app.state.lab = LabAPI(science, app.state.statistics) if native_science else None
             if docking:
                 await docking.start()
             if science and science.base:
@@ -160,6 +162,10 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
                 result = await request.app.state.graph.dispatch(request, route.removesuffix("/").split("/", 3)[-1])
             if result is None and lower.startswith("api/scientific/") and request.app.state.science:
                 result = await request.app.state.science.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
+            if result is None and lower.startswith("api/lab/"):
+                if not request.app.state.lab:
+                    raise APIError(503, "Use the Python scientific backend to open the laboratory.")
+                result = await request.app.state.lab.dispatch(request, route.removesuffix("/").split("/", 2)[-1])
             return result if result is not None else await request.app.state.compatibility.forward(request)
         if lower in {"internal", "_private"} or lower.startswith(("internal/", "_private/")):
             raise APIError(404, "API endpoint not found.")
