@@ -28,7 +28,7 @@ services:
       - proxy-config:/config
     networks:
       edge:
-        ipv4_address: 172.30.77.14
+        ipv4_address: "${SCRAPETX_BETA_EDGE_IP:-172.30.77.14}"
     depends_on:
       backend:
         condition: service_healthy
@@ -45,7 +45,7 @@ services:
       NODE_ENV: production
       APP_ORIGIN: "${APP_ORIGIN:?Set the exact HTTPS origin}"
       TRUST_PROXY: "1"
-      FORWARDED_ALLOW_IPS: "172.30.77.14"
+      FORWARDED_ALLOW_IPS: "${SCRAPETX_BETA_EDGE_IP:-172.30.77.14}"
       SUPABASE_URL: "${SUPABASE_URL:?Use a dedicated beta Supabase project}"
       SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:?Set the dedicated beta publishable key}"
       SCIENTIFIC_SUPABASE_SECRET_KEY: "${SCIENTIFIC_SUPABASE_SECRET_KEY:?Set the dedicated beta secret}"
@@ -71,6 +71,11 @@ services:
     networks: [edge, services]
     mem_limit: 640m
     cpus: 0.8
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:5180/readyz', timeout=8).close()"]
+      interval: 20s
+      timeout: 10s
+      start_period: 30s
 
   legacy:
     <<: *sandbox
@@ -131,7 +136,7 @@ networks:
   edge:
     ipam:
       config:
-        - subnet: 172.30.77.0/28
+        - subnet: "${SCRAPETX_BETA_EDGE_SUBNET:-172.30.77.0/28}"
   services: {}
 
 volumes:

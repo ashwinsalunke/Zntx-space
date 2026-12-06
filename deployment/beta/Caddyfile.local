@@ -4,6 +4,7 @@
 	https_port 8443
 	auto_https disable_redirects
 	skip_install_trust
+	import /etc/scrapetx/server-options.caddy
 }
 
 localhost {

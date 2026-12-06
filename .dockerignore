@@ -10,6 +10,8 @@ artifacts
 
 .tools
 **/.venv
+**/.venv-recognition
+scientific-service/.vision-models
 **/__pycache__
 hostinger-site
 wordpress-migration

@@ -1,0 +1,24 @@
+# Set these to the external interface and the trusted operator network before loading.
+define external_if = "eth0"
+define operator_ipv4 = 192.0.2.10/32
+
+table inet scrapetx_ingress {
+  chain input {
+    type filter hook input priority -5; policy accept;
+    iifname $external_if ct state invalid drop
+    iifname $external_if ct state established,related accept
+    iifname $external_if meta l4proto { icmp, icmpv6 } accept
+    iifname $external_if udp sport 67 udp dport 68 accept
+    iifname $external_if udp sport 547 udp dport 546 accept
+    iifname $external_if ip saddr $operator_ipv4 tcp dport 22 accept
+    iifname $external_if tcp dport { 80, 443 } accept
+    iifname $external_if drop
+  }
+
+  chain forward {
+    type filter hook forward priority -5; policy accept;
+    iifname $external_if ct state established,related accept
+    iifname $external_if ct status dnat meta l4proto tcp ct original proto-dst { 80, 443 } accept
+    iifname $external_if drop
+  }
+}

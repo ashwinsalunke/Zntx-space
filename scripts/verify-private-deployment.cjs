@@ -49,6 +49,8 @@ async function verify() {
   const browser = await chromium.launch({ channel: "chrome" });
   const context = () => browser.newContext({ ignoreHTTPSErrors: true, reducedMotion: "reduce", viewport: { width: 1360, height: 950 } });
   const admin = await context(), first = await context(), second = await context();
+  const release = process.env.BETA_RELEASE_CHECKS === "1";
+  const expirySeconds = Number(process.env.BETA_FIXTURE_OTP_SECONDS || 60);
   const ap = await admin.newPage(), p = await first.newPage(), q = await second.newPage();
   const errors = [];
   for (const page of [ap, p, q]) page.on("pageerror", error => errors.push(error.message));
@@ -64,9 +66,11 @@ async function verify() {
     await page.getByLabel("Email address").fill(email);
     const previous = new Set(send ? (await inbox()).map(message => message.ID) : []);
     if (send) await button(page, "Email me a code").click();
-    await page.getByLabel("Email code").fill(await codeFor(email, mode, previous));
+    const code = await codeFor(email, mode, previous);
+    await page.getByLabel("Email code").fill(code);
     await button(page, "Sign in").click();
     await link(page, "Beta account").waitFor();
+    return code;
   }
 
   try {
@@ -86,10 +90,21 @@ async function verify() {
       await ap.getByRole("status").filter({ hasText: "Invitation sent." }).waitFor();
       await ap.locator(".beta-admin-list li").filter({ hasText: email }).waitFor();
     }
-    await signIn(p, alice, "invitation");
+    const firstCode = await signIn(p, alice, "invitation");
     await signIn(q, bob, "invitation");
     assert.equal((await call(first, "/api/beta/admin/status")).status(), 403);
     console.log("PASS: real Supabase invitation emails, verified sign-in, secure cookie, and administrator boundaries.");
+
+    let expiredInvite;
+    if (release) {
+      const outsider = await context();
+      assert.equal((await call(outsider, "/api/beta/verify", "POST", { email: alice, code: firstCode })).status(), 401);
+      assert.equal((await call(outsider, "/internal/v1/beta/operations")).status(), 404);
+      const email = "expire-" + randomUUID().slice(0, 8) + "@example.test";
+      assert.equal((await call(admin, "/api/beta/admin/invitations", "POST", { email })).status(), 200);
+      const code = await codeFor(email, "invitation", new Set());
+      expiredInvite = { outsider, email, code, due: Date.now() + (expirySeconds + 3) * 1000 };
+    }
 
     const project = randomUUID();
     const projectPath = "/api/records/projects/" + project;
@@ -162,6 +177,33 @@ async function verify() {
     assert.equal((await call(first, "/api/docking/jobs", "POST", {})).status(), 429);
     assert.equal((await call(admin, "/api/beta/admin/limits", "PUT", { fileBytes: 6291456, dockingDaily: 3 })).status(), 200);
 
+    let restoreFile;
+    if (release) {
+      const old = (await (await call(first, "/api/beta/usage")).json()).counts.uploadsDaily || 0;
+      assert.equal((await call(admin, "/api/beta/admin/limits", "PUT", { uploadsDaily: old + 1 })).status(), 200);
+      const uploads = await Promise.all(Array.from({ length: 4 }, (_, index) =>
+        call(first, "/api/scientific/documents", "POST", {
+          authorized: true, files: [{ name: "limit-" + index + ".csv", data: Buffer.from("item,count\na," + index + "\n").toString("base64") }],
+        }, { "Content-Type": "application/vnd.scrapetx.scientific+json", "X-Research-Project": project })));
+      assert.equal(uploads.filter(result => result.ok()).length, 1);
+      assert.equal(uploads.filter(result => result.status() === 429).length, 3);
+      assert.equal((await call(admin, "/api/beta/admin/limits", "PUT", { uploadsDaily: 20 })).status(), 200);
+      const response = await call(second, "/api/scientific/documents", "POST", {
+        authorized: true, files: [{ name: "restore.csv", data: Buffer.from("day,signal\n2,14\n").toString("base64") }],
+      }, { "Content-Type": "application/vnd.scrapetx.scientific+json", "X-Research-Project": project });
+      assert.ok(response.ok());
+      const {id: backupJob} = await response.json();
+      restoreFile = "/api/scientific/jobs/" + backupJob + "/files/file-1";
+      let verified;
+      for (let i = 0; i < 32; i++) {
+        const result = await call(second, restoreFile, "GET", undefined, {"X-Research-Project": project});
+        if (result.ok()) { verified = await result.text(); break; }
+        await delay(350);
+      }
+      assert.match(verified || "", /2,14/);
+      console.log("PASS: concurrent HTTPS upload requests could not overspend the account quota.");
+    }
+
     const bobAccount = (await (await call(second, "/api/beta/session")).json()).account;
     assert.equal((await call(admin, "/api/beta/admin/accounts", "PATCH", { id: bobAccount.id, status: "disabled" })).status(), 200);
     assert.equal((await call(second, projectPath)).status(), 401);
@@ -173,6 +215,12 @@ async function verify() {
     const otherTab = await second.newPage();
     await otherTab.goto(at("/beta/account"));
     await otherTab.getByRole("heading", { name: "Signed in as" }).waitFor();
+    if (release && process.env.BETA_RECOVERY_FIXTURE_PATH) {
+      require("node:fs").writeFileSync(process.env.BETA_RECOVERY_FIXTURE_PATH, JSON.stringify({
+        bob, account: bobAccount.id, project, title: otherRecord, file: restoreFile,
+        session: auth.value,
+      }) + "\n", { mode: 0o600 });
+    }
     await button(q, "Sign out").click();
     await q.getByRole("heading", {name: "Sign in to the private beta"}).waitFor();
     await otherTab.getByRole("heading", {name: "Sign in to the private beta"}).waitFor();
@@ -184,6 +232,13 @@ async function verify() {
     console.log("PASS: file and docking caps, immediate account disable, returning email sign-in, mobile layout, logout, and queued deletion.");
     if (process.env.BETA_PURGE_FIXTURE_PATH) {
       require("node:fs").writeFileSync(process.env.BETA_PURGE_FIXTURE_PATH, aliceAccount.id + "\n", { mode: 0o600 });
+    }
+    if (expiredInvite) {
+      const { due, outsider, email, code } = expiredInvite;
+      await delay(Math.max(0, due - Date.now()));
+      assert.equal((await call(outsider, "/api/beta/verify", "POST", { email, code })).status(), 401);
+      assert.equal((await (await call(outsider, "/api/beta/session")).json()).account, null);
+      console.log("PASS: used and expired invitation codes were rejected through the HTTPS app.");
     }
   } finally {
     await browser.close();
