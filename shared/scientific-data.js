@@ -1,3 +1,5 @@
+import { csvCell } from "./csv.js";
+
 export const SCIENCE_UPLOAD_TYPE = "application/vnd.scrapetx.scientific+json";
 export const SCIENCE_FILE_BYTES = 8 * 1024 * 1024;
 export const SCIENCE_MAX_FILES = 8;
@@ -48,13 +50,6 @@ export function measurementGroups(rows) {
     groups.get(key).rows.push(row);
   }
   return [...groups.values()];
-}
-
-function csvCell(value) {
-  const raw = String(value ?? "");
-  // Preserve signed plain numbers and neutralise workbook formula syntax.
-  const safe = /^[\s\uFEFF]*[=+\-@\t\r\n]/.test(raw) && !/^[+-]\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(raw) ? "'" + raw : raw;
-  return '"' + safe.replaceAll('"', '""') + '"';
 }
 
 export function scientificMeasurementCsv(rows, { normalized = false } = {}) {

@@ -1,3 +1,5 @@
+import { csvCell } from "./csv.js";
+
 export const FIGURE_CLASSES = Object.freeze({
   "chemical-structure": "Chemical structure",
   "multi-compound": "Compound panel",
@@ -101,11 +103,6 @@ export function digitizeFigure(input, evidence) {
 }
 
 export function digitizationCsv(output) {
-  const encode = value => {
-    const text = String(value ?? "");
-    const safe = typeof value !== "number" && /^[\s\uFEFF]*[=+\-@\t\r\n]/.test(text) ? "'" + text : text;
-    return '"' + safe.replaceAll('"', '""') + '"';
-  };
   const header = ["Series", "X estimate", "X unit", "Y estimate", "Y unit", "Data kind",
     "Extrapolated", "Source X pixel", "Source Y pixel", "PDF page", "PDF X", "PDF Y",
     "Document ID", "Original source", "Source file SHA-256", "Figure SHA-256"];
@@ -114,5 +111,5 @@ export function digitizationCsv(output) {
     point.source.pixelX, point.source.pixelY, point.source.pdf?.page, point.source.pdf?.x, point.source.pdf?.y,
     output.evidence.documentId, output.evidence.url, output.evidence.location?.sha256, output.evidence.imageDigest,
   ]));
-  return [header, ...rows].map(row => row.map(encode).join(",")).join("\r\n") + "\r\n";
+  return [header, ...rows].map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }

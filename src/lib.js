@@ -1,3 +1,5 @@
+import { csvCell } from "../shared/csv.js";
+
 export function activeProjectKey() { return 'scrapetx-project:' + (localStorage.getItem('zntx-workspace-token') || ''); }
 export function getActiveProjectId() { return localStorage.getItem(activeProjectKey()) || ''; }
 export async function api(url, options = {}) {
@@ -113,15 +115,6 @@ export function bibliographyHtml(papers, style = "APA") {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>scrapeTx bibliography</title><style>body{font:16px/1.7 system-ui,sans-serif;max-width:850px;margin:48px auto;padding:0 24px;color:#171717}li{margin-bottom:28px;overflow-wrap:anywhere}p{white-space:pre-wrap}a{color:#171717;text-underline-offset:3px}</style></head><body><h1>Bibliography</h1><p>${escape(style)} · Exported from scrapeTx</p><ol>${entries}</ol></body></html>`;
 }
 export function csv(papers) {
-  const cell = (s) => {
-    const value = String(s ?? "");
-    return (
-      '"' +
-      (/^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(value) ? "'" : "") +
-      value.replaceAll('"', '""') +
-      '"'
-    );
-  };
   return [
     ["Title", "Authors", "Year", "Journal", "DOI", "Citations", "Abstract", "Search snippet", "Original source URL", "Source"],
     ...papers.map((p) => [
@@ -137,7 +130,7 @@ export function csv(papers) {
       p.source || "",
     ]),
   ]
-    .map((row) => row.map(cell).join(","))
+    .map((row) => row.map(csvCell).join(","))
     .join("\n");
 }
 export const excerpt = (s, n = 260) =>

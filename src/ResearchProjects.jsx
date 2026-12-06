@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Button, Empty, Modal, useApp } from "./App.jsx";
 import { api, download, excerpt } from "./lib.js";
+import { csvCell } from "../shared/csv.js";
 import "./projects.css";
 
 const freshPaper = () => ({ decision: "unscreened", reason: "", notes: "" });
@@ -36,11 +37,6 @@ const counts = (project) =>
     },
     { total: 0, include: 0, exclude: 0, unscreened: 0 },
   );
-const csvCell = (value) => {
-  let text = String(value ?? "");
-  if (/^[=+\-@\t\r]/.test(text)) text = "'" + text;
-  return `"${text.replaceAll('"', '""')}"`;
-};
 const sourceURL = (value) => {
   try {
     const parsed = new URL(value);

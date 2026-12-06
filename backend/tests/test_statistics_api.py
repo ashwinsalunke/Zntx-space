@@ -15,6 +15,7 @@ from backend.app.core import sha256
 from backend.app.jobs import new_job
 from backend.app.main import create_app
 from backend.app.science_storage import ScientificJobs
+from backend.app.statistics_exports import safe_cell
 
 TOKEN = "a" * 64
 OWNER = sha256(TOKEN)
@@ -144,6 +145,12 @@ class StatisticsHTTP(unittest.TestCase):
             self.assertIn(b"'=Fixture", archive.read("results.csv"))
             self.assertTrue(all(sha256(archive.read(path)) == digest for path, digest in manifest["files"].items()))
         self.assertEqual(self.client.get(export, headers={**HEADERS, "X-Workspace-Token": "f" * 64}).status_code, 404)
+
+    def test_csv_keeps_exported_text_inert_without_changing_numeric_values(self):
+        for text in ("\u00a0=Label", "\uFEFF＠Label", "\nLabel", "\tLabel"):
+            self.assertEqual(safe_cell(text), "'" + text)
+        self.assertEqual(safe_cell("mg/L"), "mg/L")
+        self.assertEqual(safe_cell(-2.5), -2.5)
 
     def test_gemini_selects_grounded_statements_after_consent_and_reopens_without_another_call(self):
         entry = self.upload()

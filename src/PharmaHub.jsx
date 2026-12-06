@@ -20,6 +20,7 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 import { Button, Empty, Modal, useApp } from "./App.jsx";
 import { api, download, excerpt } from "./lib.js";
+import { csvCell } from "../shared/csv.js";
 import "./pharma.css";
 import { PaperVerification } from "./SourceVerification.jsx";
 
@@ -426,15 +427,12 @@ function exportCSV(rows) {
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter(
     (k) => !["image", "imageUrl", "structureUrl"].includes(k),
   );
-  const quote = (value) => {
-    let text = asText(
+  const quote = (value) =>
+    csvCell(asText(
       typeof value === "object" && !Array.isArray(value) && value !== null
         ? JSON.stringify(value)
         : value,
-    );
-    if (/^[=+\-@\t\r]/.test(text)) text = "\'" + text;
-    return `"${text.replaceAll('"', '""')}"`;
-  };
+    ));
   return [
     keys.map(quote).join(","),
     ...rows.map((row) => keys.map((k) => quote(row[k])).join(",")),

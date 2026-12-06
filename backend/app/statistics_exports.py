@@ -2,17 +2,19 @@ import base64
 import csv
 import io
 import json
+import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from .core import sha256
 
+SPREADSHEET_PREFIX = re.compile(r"^[\s\ufeff]*[=+\-@＝＋－＠\t\r\n]")
 
 def formatted(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
 
 
 def safe_cell(value):
-    if isinstance(value, str) and value.lstrip("\ufeff \t\r\n").startswith(("=", "+", "-", "@")):
+    if isinstance(value, str) and SPREADSHEET_PREFIX.match(value):
         return "'" + value
     return value
 

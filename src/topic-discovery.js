@@ -1,4 +1,5 @@
 import { sourceUrl } from "./lib.js";
+import { csvCell } from "../shared/csv.js";
 import { normalizeSources } from "./research-workflow.js";
 import {
   topicDefaults,
@@ -79,15 +80,7 @@ export function topicSourceSummary(topic, sources) {
 }
 
 export function topicComparisonCsv(topics, sources) {
-  const cell = (value) => {
-    const text = String(value ?? "").replace(/\[\[cite:([^\]]+)\]\]/g, "[$1]");
-    return (
-      '"' +
-      (/^[=+@\-\t\r]/.test(text) ? "'" : "") +
-      text.replace(/"/g, '""') +
-      '"'
-    );
-  };
+  const cell = (value) => csvCell(String(value ?? "").replace(/\[\[cite:([^\]]+)\]\]/g, "[$1]"));
   const rows = [
     [
       "Topic",

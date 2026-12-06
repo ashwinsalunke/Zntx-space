@@ -1,4 +1,5 @@
 import { sourceUrl } from "./lib.js";
+import { csvCell } from "../shared/csv.js";
 
 export const RESEARCH_TABLE_PAGE_SIZE = 8;
 export const CORE_TABLE_COLUMNS = Object.freeze([
@@ -77,16 +78,10 @@ export function extractionCellText(cell) {
 
 export function researchTableCsv(papers, optionalFields = [], customColumns = [], cells = {}) {
   const columns = [...CORE_TABLE_COLUMNS, ...OPTIONAL_TABLE_COLUMNS.filter((column) => optionalFields.includes(column.id))];
-  const escapeCell = (value) => {
-    const text = String(value ?? "");
-    // Formula prefixes remain dangerous after whitespace in spreadsheet programs.
-    const safe = /^[\s\uFEFF]*[=+@-]|^[\t\r\n]/.test(text) ? `'${text}` : text;
-    return `"${safe.replaceAll('"', '""')}"`;
-  };
   return [
     [...columns.map((column) => column.label), "Original source URL", ...customColumns.map((column) => column.name)],
     ...papers.map((paper) => [...columns.map((column) => tableMetadata(paper, column.id)), sourceUrl(paper) || "", ...customColumns.map((column) => extractionCellText(cells[tableCellKey(paper, column)]))]),
-  ].map((row) => row.map(escapeCell).join(",")).join("\n");
+  ].map((row) => row.map(csvCell).join(",")).join("\n");
 }
 
 // Keep at most two requests active. An aborted batch starts no additional work.

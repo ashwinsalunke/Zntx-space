@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { Button, Empty, Modal, useApp } from "./App.jsx";
 import { download, wordCount } from "./lib.js";
+import { csvCell } from "../shared/csv.js";
 import { relevantPassages } from "../server/research.js";
 import AiPanel from "./AiPanel.jsx";
 import { scientificPath, submitScientificFiles } from "./scientific-client.js";
@@ -173,12 +174,11 @@ export default function PdfWorkspace({ extract = false }) {
     );
   };
   const exportPages = () => {
-    const c = (s) => '"' + String(s).replaceAll('"', '""') + '"';
     download(
       "zntx-document-extract.csv",
       "Page,Words,Extracted text\n" +
         doc.pages
-          .map((p) => [p.page, wordCount(p.text), p.text].map(c).join(","))
+          .map((p) => [p.page, wordCount(p.text), p.text].map(csvCell).join(","))
           .join("\n"),
       "text/csv",
     );
