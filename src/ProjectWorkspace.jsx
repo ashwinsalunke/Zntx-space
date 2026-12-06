@@ -62,6 +62,12 @@ export function ProjectHomeCard() {
 }
 
 const collections = ['papers','notes','drafts','projects','chats','searches','reviews','agents'];
+const projectQuestions = [
+  { label: 'Literature review', value: 'Which outcomes do published studies use to compare exercise and sleep quality?' },
+  { label: 'Calibration data', value: 'How does absorbance vary across concentration standards?' },
+  { label: 'Formulation research', value: 'Which experimental conditions should I record when comparing tablet dissolution profiles?' },
+];
+
 export default function ProjectWorkspace() {
   const location = useLocation();
   const routeParams = new URLSearchParams(location.search);
@@ -111,7 +117,12 @@ export default function ProjectWorkspace() {
     <div className="shared-project-heading"><div><p className="project-eyebrow">RESEARCH PROJECTS</p><h1>{project?.title || 'Your research, together'}</h1><p>{project?.question || 'Start with a topic, a paper, or an idea. Continue in any tool.'}</p></div><div className="shared-project-actions">{project && <Link className="btn primary" to={labLocation(project.id)}><Beaker size={16}/> Open laboratory</Link>}<button className="btn" onClick={() => setCreating(true)}><Plus size={16}/> New project</button></div></div>
     {(error || projectError) && <div role="alert" className="project-error">{error || projectError}<button className="btn" onClick={() => {load(); refreshProjects();}}>Retry</button></div>}
     {creating && <form className="project-create-form" onSubmit={async e => {e.preventDefault();setBusy(true);setError('');try {await createProject(title,question);setCreating(false);setTitle('');setQuestion('');}catch(e){setError(e.message);}finally{setBusy(false);}}}>
-      <h2>Start a project</h2><label>Project name<input required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Antibiotic resistance" autoFocus/></label><label>What would you like to understand? <span>(optional)</span><textarea maxLength={5000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="You can decide on your research question later." rows={2}/></label><div><button className="btn primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create project'}</button><button type="button" className="btn" onClick={()=>setCreating(false)} disabled={busy}>Cancel</button></div>
+      <h2>Start a project</h2>
+      <label>Project name<input required maxLength={200} value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Optical calibration" autoFocus/></label>
+      <label>What would you like to understand? <span>(optional)</span><textarea id="project-question" maxLength={5000} value={question} onChange={e=>setQuestion(e.target.value)} placeholder="You can decide on your research question later." rows={2}/></label>
+      <PromptSuggestions examples={projectQuestions} title="Sample project questions" value={question} onChoose={setQuestion}
+        hint="Choose a starting point and edit it to fit your research." disabled={busy} inputId="project-question" />
+      <div><button className="btn primary" disabled={busy || !title.trim()}>{busy ? 'Creating…' : 'Create project'}</button><button type="button" className="btn" onClick={()=>setCreating(false)} disabled={busy}>Cancel</button></div>
     </form>}
     {!project && <div className="project-list">{projectLoading ? <p role="status">Loading projects…</p> : projects.map(p=><button key={p.id} onClick={()=>selectProject(p.id)}><FolderOpen size={22}/><span><strong>{p.title}</strong><small>{p.question || 'Open project'}</small></span><ArrowRight size={18}/></button>)}{!projectLoading && !projects.length && !creating && <p>Create your first project to keep sources and outputs together.</p>}</div>}
     {project && <>

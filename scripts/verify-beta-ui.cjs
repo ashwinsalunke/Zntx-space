@@ -3,7 +3,9 @@ const { readFileSync } = require("node:fs");
 
 async function audit() {
   const browser = await chromium.launch({ channel: "chrome" });
-  const routes = new Set(["/", "/scientific-report?workspace=sessions", ...readFileSync("src/App.jsx", "utf8").match(/"\/[a-z-]+"/g).map(JSON.parse)]);
+  const extraRoutes = ["/projects?new=1", "/projects/screening", "/scientific-report?workspace=sessions",
+    "/sources/beta-missing", "/chat/beta-missing", "/notebooks/beta-missing"];
+  const routes = new Set(["/", ...extraRoutes, ...readFileSync("src/App.jsx", "utf8").match(/"\/[a-z-]+"/g).map(JSON.parse)]);
   function fail(...details) {
     console.error(...details);
     process.exitCode = 1;

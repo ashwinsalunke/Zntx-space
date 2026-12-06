@@ -380,3 +380,4 @@ body main :is(.tc-results-heading p, .source-status-list small, .text-panel-foot
   .tag, .workflow-gallery .is-active small) { color:#42554c; }
 body main .integration-card .pending { color:#735016; }
 body main .empty p a { text-decoration:underline; text-underline-offset:0.18em; }
+.nb-page .notice.error { color:#84302b; }
