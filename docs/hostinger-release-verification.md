@@ -8,7 +8,7 @@ Reviewed the tracked repository inventory, development history, manifests, Docke
 
 Gitleaks scanned 87 commits reachable in the repository and approximately 4.95 MB of changes. Its two findings are the explicit fake keys in `tests/connections.test.js` and `tests/library-sync.test.js`, used only with mocked requests. Both were inspected. No real credential was identified. Secret scanning cannot prove the absence of every unknown credential format. Local tools, caches, snapshots and runtime configuration remain Git-ignored.
 
-GitHub API checks found zero Actions workflows, webhooks and deployment records. GitHub Pages is unconfigured. The repository contains no tracked workflow that deploys main. The prepared VPS uses manual reviewed-commit deployment. An independently configured external polling service would require its own account inspection; none is configured by this release.
+GitHub API checks found zero Actions workflows, repository webhooks and deployment records. The GitHub Pages API returned 404. The initial merge commit `c8dd329` received a failed deployment status from the existing Vercel `scientific-service` integration. That integration reports through GitHub commit statuses. Automatic deployment from `main` is disabled in both the repository root and `scientific-service` Vercel configuration. The prepared VPS uses manual reviewed-commit deployment. [Vercel Git deployment configuration](https://vercel.com/docs/project-configuration/git-configuration)
 
 ## Phase inventory
 

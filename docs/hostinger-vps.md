@@ -110,7 +110,7 @@ From outside the VPS, verify the redirect, chain and hostname, invite-only entry
 
 ## Routine GitHub updates
 
-Deployment is an explicit operator action. A GitHub main push does not execute these commands. Use a reviewed commit, preserve the same Compose project name, persistent bind mount and TLS volumes, and require separate approval for database changes. Avoid running different versions against the same private volume simultaneously.
+Deploy to the VPS by running these commands manually. The repository and scientific service Vercel settings disable automatic deployment from `main`. Use a reviewed commit, preserve the same Compose project name, persistent bind mount and TLS volumes, and require separate approval for database changes. Run only one release at a time against the private volume.
 
 1. Fetch GitHub and create the next immutable worktree as above. Save the previous `compose.env` and release commit in the protected backup location. Set `SCRAPETX_RELEASE` to the next commit, run `beta config --quiet`, then `beta build` in that next directory while the previous deployment runs. Build failure leaves the active containers running.
 2. Complete the coordinated backup below. Keep ingress and workers stopped during any approved database migration. Inspect the migration diff and apply only reviewed migrations with a tested rollback/data-compatibility plan.
