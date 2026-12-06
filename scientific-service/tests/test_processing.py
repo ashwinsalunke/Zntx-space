@@ -124,12 +124,19 @@ class ScientificExtractionTest(unittest.TestCase):
         with self.assertRaises(ScienceError):
             calculate_molecule({"smiles": "invalid"})
 
+    def test_summary_molecule_has_the_exact_graph_identity(self):
+        caffeine = calculate_molecule({"smiles": "CN1C=NC2=C1C(=O)N(C(=O)N2C)C", "details": False})
+        theobromine = calculate_molecule({"smiles": "CN1C=NC2=C1C(=O)NC(=O)N2C"})
+        self.assertEqual((caffeine["formula"], caffeine["inchiKey"]), ("C8H10N4O2", "RYYVLZVUVIJVGH-UHFFFAOYSA-N"))
+        self.assertEqual((theobromine["formula"], theobromine["inchiKey"]), ("C7H8N4O2", "YAPQBXQYLJRXSA-UHFFFAOYSA-N"))
+
     def test_stereoisomers_retain_identity_and_report_the_same_formula(self):
         first = calculate_molecule({"smiles": "C[C@H](O)C(=O)O"})
         second = calculate_molecule({"smiles": "C[C@@H](O)C(=O)O"})
         self.assertEqual(first["formula"], "C3H6O3")
         self.assertEqual(first["formula"], second["formula"])
         self.assertNotEqual(first["canonicalSmiles"], second["canonicalSmiles"])
+        self.assertNotEqual(first["inchiKey"], second["inchiKey"])
         self.assertEqual(first, calculate_molecule({"smiles": first["canonicalSmiles"]}))
         self.assertAlmostEqual(first["properties"][0]["value"], 90.078, places=2)
 

@@ -39,7 +39,7 @@ GROUPS = {
 def calculate_molecule(payload):
     molecule = parse_smiles(payload.get("smiles"))
     from rdkit import Chem, rdBase
-    from rdkit.Chem import Crippen, Descriptors, rdDepictor, rdMolDescriptors
+    from rdkit.Chem import Crippen, Descriptors, inchi, rdDepictor, rdMolDescriptors
     from rdkit.Chem.Draw import rdMolDraw2D
 
     canonical = Chem.MolToSmiles(molecule, canonical=True, isomericSmiles=True)
@@ -48,9 +48,12 @@ def calculate_molecule(payload):
     drawing = rdMolDraw2D.MolDraw2DSVG(420, 280)
     drawing.DrawMolecule(molecule)
     drawing.FinishDrawing()
+    with rdBase.BlockLogs():
+        standard_inchi = inchi.MolToInchi(molecule) if inchi.INCHI_AVAILABLE else ""
     result = {
         "canonicalSmiles": canonical,
         "formula": rdMolDescriptors.CalcMolFormula(molecule),
+        "inchiKey": inchi.InchiToInchiKey(standard_inchi) if standard_inchi else None,
         "rdkitVersion": rdBase.rdkitVersion,
         "properties": [
             {"name": "Molar mass", "value": round(Descriptors.MolWt(molecule), 5), "unit": "g/mol", "method": "RDKit MolWt"},
@@ -64,15 +67,13 @@ def calculate_molecule(payload):
     }
     if payload.get("details") is not True:
         return result
-    with rdBase.BlockLogs():
-        inchi = Chem.MolToInchi(molecule)
     stereo = list(Chem.FindPotentialStereo(molecule))
     specified = sum(info.specified == Chem.StereoSpecified.Specified for info in stereo)
     fragments = len(Chem.GetMolFrags(molecule))
     return {
         **result,
         "connectivitySmiles": Chem.MolToSmiles(molecule, canonical=True, isomericSmiles=False),
-        "isomericSmiles": canonical, "inchi": inchi or None, "inchiKey": Chem.InchiToInchiKey(inchi) if inchi else None,
+        "isomericSmiles": canonical, "inchi": standard_inchi or None,
         "fragments": fragments,
         "stereochemistry": {"specified": specified, "unassigned": len(stereo) - specified},
         "functionalGroups": [
