@@ -270,6 +270,36 @@ test("unavailable open access text returns 404 without a fabricated article body
     },
   );
 });
+test("open article retrieval shares the request until its last reader cancels", async () => {
+  let current, calls = 0;
+  const router = createDiscoveryRouter({ fetchImpl: async (_url, { signal }) => {
+    calls++;
+    return new Promise((resolve, reject) => {
+      current = { signal, finish: () => resolve(new Response(ARTICLE)) };
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+  } });
+  const a = new AbortController(), b = new AbortController();
+  const first = router.openArticleXml("PMC12345", { signal: a.signal });
+  const second = router.openArticleXml("PMC12345", { signal: b.signal, metadata: true });
+  const aRejected = assert.rejects(first, { name: "AbortError" });
+  a.abort();
+  await aRejected;
+  assert.equal(calls, 1);
+  assert.equal(current.signal.aborted, false);
+  current.finish();
+  assert.equal((await second).source, "Europe PMC");
+
+  const next = new AbortController();
+  const stopped = router.openArticleXml("PMC999", { signal: next.signal });
+  const nextRejected = assert.rejects(stopped, { name: "AbortError" });
+  next.abort();
+  await nextRejected;
+  assert.equal(current.signal.aborted, true);
+  const recovery = router.openArticleXml("PMC12345");
+  assert.match((await recovery).toString(), /<article>/);
+  assert.equal(calls, 2);
+});
 test("streaming fulltext size limits reject oversized responses", async () => {
   await withApi(
     async () => new Response("x".repeat(200)),

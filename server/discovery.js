@@ -1,6 +1,6 @@
 import express from "express";
 import { crossrefPaper, europePaper } from "./research.js";
-import { createEuropePmcTransport, EUROPE_PMC_REST } from "./europe-pmc.js";
+import { createEuropePmcTransport, EUROPE_PMC_REST, PMC_OAI_SOURCE } from "./europe-pmc.js";
 import { pythonBridge } from "./python-bridge.js";
 
 const stopWords = new Set(
@@ -366,6 +366,7 @@ export function createDiscoveryRouter({
   const cache = new Map();
   const pending = new Map();
   const articleCache = new Map();
+  const articlePending = new Map();
   let articleBytes = 0;
   const europePmc = createEuropePmcTransport({ fetchImpl, totalMs: timeoutMs, maximum: maxBytes,
     bridge: fetchImpl === globalThis.fetch ? pythonBridge() : null, ...europePmcOptions });
@@ -576,7 +577,7 @@ export function createDiscoveryRouter({
     const entry = cache.get(key);
     if (entry && Date.now() - entry.time < cacheTtlMs) return entry.data;
     if (!pending.has(key)) {
-      if (pending.size >= 15)
+      if (pending.size + articlePending.size >= 15)
         throw new DiscoveryError(
           "Too many discovery requests are running. Try again shortly.",
           "SERVER_BUSY",
@@ -631,14 +632,17 @@ export function createDiscoveryRouter({
         error: "Provide a PMC identifier such as PMC7110002.",
         code: "INVALID_PMCID",
       });
+    const controller = new AbortController();
+    res.once("close", () => controller.abort());
     try {
-      const record = await article(pmcid);
+      const record = await article(pmcid, controller.signal);
       res.json({ ...record.parsed, retrieval: record.retrieval });
     } catch (error) {
-      fail(res, error);
+      if (!controller.signal.aborted) fail(res, error);
     }
   });
-  function article(pmcid) {
+  async function article(pmcid, signal) {
+    signal?.throwIfAborted();
     if (!/^PMC\d{1,12}$/.test(pmcid))
       throw new DiscoveryError("Provide a valid PMC identifier.", "INVALID_PMCID", 400);
     const existing = articleCache.get(pmcid);
@@ -646,35 +650,60 @@ export function createDiscoveryRouter({
       articleCache.delete(pmcid);
       if (Date.now() < existing.expires) {
         articleCache.set(pmcid, existing);
-        return Promise.resolve({ ...existing, retrieval: { ...existing.retrieval, cache: "hit" } });
+        return { ...existing, retrieval: { ...existing.retrieval, cache: "hit" } };
       }
       articleBytes -= existing.size;
     }
-    const key = "article:" + pmcid;
-    if (pending.has(key)) return pending.get(key);
-    if (pending.size >= 15) throw new DiscoveryError("Too many discovery requests are running. Try again shortly.", "SERVER_BUSY", 503);
-    const work = (async () => {
-      const { data: bytes, retrieval } = await europePmc(EUROPE_PMC_REST + "/" + pmcid + "/fullTextXML", { xml: true });
-      let parsed;
-      try { parsed = parseOpenFullText(bytes.toString("utf8"), pmcid, { requireIdentity: true }); }
-      catch (error) { throw Object.assign(error, { source: retrieval.source, attempts: retrieval.attempts, retryable: false }); }
-      const size = bytes.length + Buffer.byteLength(JSON.stringify(parsed));
-      const record = { parsed, bytes, retrieval, size, expires: Date.now() + articleCacheTtlMs };
-      if (size <= articleCacheBytes && articleCacheTtlMs > 0) {
-        articleCache.set(pmcid, record);
-        articleBytes += size;
-        while (articleCache.size > 12 || articleBytes > articleCacheBytes) {
-          const oldest = articleCache.keys().next().value;
-          articleBytes -= articleCache.get(oldest).size;
-          articleCache.delete(oldest);
-        }
-      }
-      return record;
-    })().finally(() => pending.delete(key));
-    pending.set(key, work);
-    return work;
+    let entry = articlePending.get(pmcid);
+    if (!entry || entry.controller.signal.aborted) {
+      if (pending.size + articlePending.size >= 15)
+        throw new DiscoveryError("Too many discovery requests are running. Try again shortly.", "SERVER_BUSY", 503);
+      const controller = new AbortController();
+      entry = { controller, readers: 0, work: null };
+      articlePending.set(pmcid, entry);
+      entry.work = loadArticle(pmcid, controller.signal).finally(() => {
+        if (articlePending.get(pmcid) === entry) articlePending.delete(pmcid);
+      });
+    }
+    entry.readers++;
+    let stop;
+    try {
+      if (!signal) return await entry.work;
+      const abort = new Promise((_, reject) => {
+        stop = () => reject(signal.reason);
+        signal.addEventListener("abort", stop, { once: true });
+        if (signal.aborted) stop();
+      });
+      return await Promise.race([entry.work, abort]);
+    } finally {
+      if (stop) signal.removeEventListener("abort", stop);
+      if (--entry.readers === 0 && articlePending.get(pmcid) === entry) entry.controller.abort();
+    }
   }
-  router.openArticleXml = async pmcid => (await article(pmcid)).bytes;
+  async function loadArticle(pmcid, signal) {
+    const { data: bytes, retrieval } = await europePmc(EUROPE_PMC_REST + "/" + pmcid + "/fullTextXML", { xml: true, signal });
+    signal.throwIfAborted();
+    let parsed;
+    try { parsed = parseOpenFullText(bytes.toString("utf8"), pmcid, { requireIdentity: true }); }
+    catch (error) { throw Object.assign(error, { source: retrieval.source, attempts: retrieval.attempts, retryable: false }); }
+    if (retrieval.source === PMC_OAI_SOURCE) parsed.sourceUrl = "https://pmc.ncbi.nlm.nih.gov/articles/" + pmcid + "/";
+    const size = bytes.length + Buffer.byteLength(JSON.stringify(parsed));
+    const record = { parsed, bytes, retrieval, size, expires: Date.now() + articleCacheTtlMs };
+    if (size <= articleCacheBytes && articleCacheTtlMs > 0) {
+      articleCache.set(pmcid, record);
+      articleBytes += size;
+      while (articleCache.size > 12 || articleBytes > articleCacheBytes) {
+        const oldest = articleCache.keys().next().value;
+        articleBytes -= articleCache.get(oldest).size;
+        articleCache.delete(oldest);
+      }
+    }
+    return record;
+  }
+  router.openArticleXml = async (pmcid, { signal, metadata = false } = {}) => {
+    const record = await article(pmcid, signal);
+    return metadata ? { bytes: record.bytes, source: record.retrieval.source } : record.bytes;
+  };
   router.findPapers = (query, recent = false) => cached("search:" + JSON.stringify([query, recent]), () => search(query, recent));
   return router;
 }

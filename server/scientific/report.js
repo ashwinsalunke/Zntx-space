@@ -48,17 +48,17 @@ export function documentResult(row, output) {
   if (output.version !== SCIENCE_PARSER_VERSION || !["jats", "pdf", "csv", "image"].includes(output.format) || !output.source
       || !["sections", "tables", "figures", "measurements", "warnings"].every(key => Array.isArray(output[key])))
     throw resultError();
-  const { files, pmcid } = row.input;
+  const { files, pmcid, provider } = row.input;
   const validLocation = location => location && files.some(file =>
     file.id === location.fileId && file.sha256 === location.sha256 && file.name === location.fileName);
   if (!validLocation(output.source) || (pmcid && pmcid !== output.source.pmcid)
       || ![...output.sections, ...output.tables, ...output.figures, ...(output.references || [])].every(entry => validLocation(entry.location)))
     throw resultError();
-  const url = pmcid ? "https://europepmc.org/articles/" + pmcid : doiUrl(output.source.doi);
+  const url = pmcid ? (provider === "pmc-oai" ? "https://pmc.ncbi.nlm.nih.gov/articles/" : "https://europepmc.org/articles/") + pmcid : doiUrl(output.source.doi);
   const source = {
     ...output.source, url, title: String(output.source.title || row.title).slice(0, 320),
     licenseUrl: safeEvidenceUrl(output.source.licenseUrl),
-    acquisition: pmcid ? "Europe PMC open-access XML" : "Supplied file",
+    acquisition: pmcid ? (provider === "pmc-oai" ? "PubMed Central OAI-PMH" : "Europe PMC open-access XML") : "Supplied file",
     retrievedAt: row.created_at,
   };
   const tables = new Map(output.tables.map(table => [table.id, table]));

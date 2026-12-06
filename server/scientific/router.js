@@ -5,6 +5,7 @@ import { safeEvidenceUrl } from "../../shared/claim-evidence.js";
 import { isResearchProject } from "../../shared/project-workspace.js";
 import { SCIENCE_FILE_BYTES, SCIENCE_MAX_FILES, SCIENCE_UPLOAD_TYPE } from "../../shared/scientific-data.js";
 import { createScientificEmbedder, createScientificExtractor } from "../ai.js";
+import { PMC_OAI_SOURCE } from "../europe-pmc.js";
 import { getRecord, workspaceToken } from "../storage.js";
 import { pythonBridge } from "../python-bridge.js";
 import { createScientificClient, SCIENCE_PARSER_VERSION } from "./client.js";
@@ -288,12 +289,18 @@ export function createScientificRouter({
     await confirmProject(req);
     const body = req.body;
     const pmcid = field(body?.pmcid, 16).toUpperCase();
-    let incoming;
+    let incoming, fromPmc = false;
     if (pmcid) {
       if (!/^PMC\d{1,12}$/.test(pmcid) || body.files !== undefined)
         throw scienceFailure("Provide one PMC identifier or an upload bundle.");
-      const raw = await openArticleXml(pmcid);
-      incoming = [{ name: pmcid + ".xml", data: raw.toString("base64") }];
+      const controller = new AbortController();
+      res.once("close", () => controller.abort());
+      let article;
+      try { article = await openArticleXml(pmcid, { signal: controller.signal, metadata: true }); }
+      catch (error) { if (controller.signal.aborted) return; throw error; }
+      if (controller.signal.aborted) return;
+      fromPmc = article.source === PMC_OAI_SOURCE;
+      incoming = [{ name: pmcid + ".xml", data: (article.bytes ?? article).toString("base64") }];
     } else {
       if (body?.authorized !== true) throw scienceFailure("Confirm you have permission to process these files.", 403);
       incoming = body.files;
@@ -305,7 +312,8 @@ export function createScientificRouter({
     const digest = bundle.manifest.map(file => [
       file.sha256, file.mediaType, bundle.manifest.length > 1 ? file.name : "",
     ]);
-    const row = jobRow(req.science, "document", primary.name, { files: bundle.manifest, pmcid }, ["figure-metadata-1", pmcid, digest], bundle.size);
+    const row = jobRow(req.science, "document", primary.name, { files: bundle.manifest, pmcid, ...(fromPmc && { provider: "pmc-oai" }) },
+      ["figure-metadata-1", pmcid, digest, ...(fromPmc ? ["pmc-oai"] : [])], bundle.size);
     sendJob(res, await submit(row, bundle.files));
   });
 
@@ -649,7 +657,7 @@ export function createScientificRouter({
     if (!error.status) return next(error);
     res.status(error.status).json({
       error: error.message,
-      ...(error.source === "Europe PMC" ? {
+      ...(["Europe PMC", PMC_OAI_SOURCE].includes(error.source) ? {
         code: error.code, source: error.source, retryable: !!error.retryable,
         attempts: error.attempts || [], retryAfterMs: error.retryAfterMs ?? null,
       } : {}),

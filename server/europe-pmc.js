@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 const ORIGIN = "https://www.ebi.ac.uk";
 export const EUROPE_PMC_REST = ORIGIN + "/europepmc/webservices/rest";
+export const PMC_OAI_SOURCE = "PubMed Central OAI-PMH";
 const RETRYABLE_HTTP = status => status === 408 || status === 429 || status >= 500;
 
 function retryAfter(value, now) {
@@ -35,7 +36,8 @@ export function createEuropePmcTransport({
   fetchImpl = globalThis.fetch, totalMs = 15_000, fullTextMs = 42_000, maximum = 8_000_000,
   baseDelayMs = 350, maxDelayMs = 2200, wait = delay, now = Date.now, bridge = null,
 } = {}) {
-  return async function retrieve(url, { xml = false } = {}) {
+  return async function retrieve(url, { xml = false, signal: caller } = {}) {
+    caller?.throwIfAborted();
     const parsed = new URL(url);
     if (parsed.origin !== ORIGIN || !parsed.pathname.startsWith("/europepmc/webservices/rest/"))
       throw new Error("Invalid Europe PMC URL.");
@@ -47,9 +49,11 @@ export function createEuropePmcTransport({
       if (!(xml ? pmcid : query)) throw Error("Invalid Europe PMC operation.");
       let response, result;
       try {
-        response = await bridge("europe-pmc", xml ? { pmcid } : { query }, AbortSignal.timeout(budget + 2500));
+        const deadline = AbortSignal.timeout(budget + 2500);
+        response = await bridge("europe-pmc", xml ? { pmcid } : { query }, caller ? AbortSignal.any([caller, deadline]) : deadline);
         result = await response.json();
       } catch (error) {
+        caller?.throwIfAborted();
         const timeout = error.name === "TimeoutError" || error.name === "AbortError";
         throw failure(timeout ? "Europe PMC exceeded its request deadline." : "The Europe PMC connection is unavailable.",
           timeout ? "PROVIDER_TIMEOUT" : "PROVIDER_UNAVAILABLE", timeout ? 504 : 502, [], true);
@@ -60,7 +64,8 @@ export function createEuropePmcTransport({
       return { data: xml ? Buffer.from(result.data, "base64") : result.data, retrieval: result.retrieval };
     }
     const started = now();
-    const overall = AbortSignal.timeout(budget);
+    const deadline = AbortSignal.timeout(budget);
+    const overall = caller ? AbortSignal.any([caller, deadline]) : deadline;
     const attempts = [];
     for (let index = 0; index < 3; index++) {
       const began = now();
@@ -84,6 +89,7 @@ export function createEuropePmcTransport({
           code = status === 429 ? "PROVIDER_RATE_LIMIT" : "PROVIDER_HTTP_ERROR";
         }
       } catch (cause) {
+        caller?.throwIfAborted();
         retryable = true;
         code = signal.aborted || ["TimeoutError", "AbortError"].includes(cause?.name) ? "PROVIDER_TIMEOUT" : "PROVIDER_UNAVAILABLE";
       }
@@ -105,7 +111,7 @@ export function createEuropePmcTransport({
       if (retryable && index < 2 && backoff <= maxDelayMs && now() - started + backoff < budget && !overall.aborted) {
         item.backoffMs = backoff;
         try { await wait(backoff, undefined, { signal: overall }); continue; }
-        catch { code = "PROVIDER_TIMEOUT"; }
+        catch { caller?.throwIfAborted(); code = "PROVIDER_TIMEOUT"; }
       }
       const reason = code === "PROVIDER_TIMEOUT" ? "timed out" : status ? "returned HTTP " + status : "could not be reached";
       throw failure("Europe PMC " + reason + " after " + attempts.length + (attempts.length === 1 ? " attempt." : " attempts."),

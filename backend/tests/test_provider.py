@@ -1,3 +1,5 @@
+import asyncio
+import base64
 import json
 import time
 import tempfile
@@ -9,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.ai import AIConfig, usage_estimate
 from backend.app.config import Settings
-from backend.app.europe_pmc import EuropePMC, EuropeRequest
+from backend.app.europe_pmc import EuropePMC, EuropeRequest, OAI_SOURCE
 from backend.app.main import create_app
 
 KEY = "s" * 48
@@ -19,6 +21,13 @@ SYSTEM = {"parts": [{"text": "Summarize this supplied academic passage."}]}
 PAYLOAD = {"systemInstruction": SYSTEM, "contents": [{"role": "user", "parts": [{"text": "A calibration was recorded."}]}],
            "generationConfig": {"candidateCount": 1, "maxOutputTokens": 3500,
                                 "responseMimeType": "application/json", "responseJsonSchema": {"type": "object"}}}
+
+OAI_ARTICLE = b"""<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/"><GetRecord><record>
+<header><identifier>oai:pubmedcentral.nih.gov:123</identifier><setSpec>pmc-open</setSpec></header>
+<metadata><article xmlns="https://jats.nlm.nih.gov/ns/archiving/1.4/" xmlns:xlink="http://www.w3.org/1999/xlink">
+<front><article-meta><article-id pub-id-type="pmcid">PMC123</article-id>
+<permissions><license xlink:href="https://creativecommons.org/licenses/by/4.0/"><license-p>CC BY 4.0</license-p></license></permissions>
+</article-meta></front><body><p>Public passage.</p></body></article></metadata></record></GetRecord></OAI-PMH>"""
 
 
 def environment(**extras):
@@ -140,6 +149,87 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(limited.json()["retryAfterMs"], 60000)
             self.assertEqual(len(limited.json()["attempts"]), 1)
             self.assertEqual(responses, [])
+
+    def test_pmc_open_fallback_keeps_identity_and_provenance(self):
+        hosts = []
+
+        def fake(req):
+            hosts.append(req.url.host)
+            if req.url.host == "www.ebi.ac.uk":
+                raise httpx.ReadTimeout("Fixture timeout", request=req)
+            self.assertEqual(req.url.path, "/api/oai/v1/mh/")
+            self.assertEqual(dict(req.url.params), {"verb": "GetRecord", "identifier": "oai:pubmedcentral.nih.gov:123", "metadataPrefix": "pmc"})
+            return httpx.Response(200, content=OAI_ARTICLE)
+
+        async def run():
+            async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+                api = EuropePMC(client, delay=0)
+                return await api.retrieve(EuropeRequest(pmcid="PMC123"))
+
+        response = asyncio.run(run())
+        parsed = json.loads(response.body)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(hosts, ["www.ebi.ac.uk"] * 3 + ["pmc.ncbi.nlm.nih.gov"])
+        self.assertEqual(parsed["retrieval"]["source"], OAI_SOURCE)
+        self.assertEqual([item["code"] for item in parsed["retrieval"]["attempts"]], ["PROVIDER_TIMEOUT"] * 3 + [None])
+        content = base64.b64decode(parsed["data"])
+        self.assertTrue(content.startswith(b"<article"))
+        self.assertIn(b'<article-id pub-id-type="pmcid">PMC123</article-id>', content)
+        self.assertIn(b'xlink:href="https://creativecommons.org/licenses/by/4.0/"', content)
+        self.assertNotIn(b"GetRecord", content)
+
+    def test_pmc_open_fallback_refuses_non_reusable_wrong_or_unsafe_xml(self):
+        for document, expected, code in [
+            (OAI_ARTICLE.replace(b"pmc-open", b"pmc-restricted"), 404, "FULLTEXT_NOT_AVAILABLE"),
+            (OAI_ARTICLE.replace(b"PMC123", b"PMC124"), 502, "SOURCE_INVALID_RESPONSE"),
+            (OAI_ARTICLE.replace(b"gov:123", b"gov:124"), 502, "SOURCE_INVALID_RESPONSE"),
+            (b"<!DOCTYPE a>" + OAI_ARTICLE, 502, "SOURCE_INVALID_RESPONSE"),
+        ]:
+            with self.subTest(code=code, document=document[:28]):
+                def fake(req):
+                    return httpx.Response(503) if req.url.host == "www.ebi.ac.uk" else httpx.Response(200, content=document)
+
+                async def run():
+                    async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+                        return await EuropePMC(client, delay=0).retrieve(EuropeRequest(pmcid="PMC123"))
+
+                response = asyncio.run(run())
+                parsed = json.loads(response.body)
+                self.assertEqual(response.status_code, expected)
+                self.assertEqual(parsed["code"], code)
+                self.assertNotIn("data", parsed)
+
+    def test_pmc_open_fallback_is_bounded_and_releases_slots_on_cancellation(self):
+        async def run():
+            started, cancelled = asyncio.Event(), asyncio.Event()
+
+            async def fake(req):
+                if req.url.host == "www.ebi.ac.uk":
+                    return httpx.Response(503)
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    cancelled.set()
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+                api = EuropePMC(client, delay=0, full_text_seconds=.3)
+                timed = await api.retrieve(EuropeRequest(pmcid="PMC123"))
+                self.assertEqual(timed.status_code, 504)
+                self.assertEqual(json.loads(timed.body)["source"], OAI_SOURCE)
+                self.assertTrue(cancelled.is_set())
+                started.clear()
+                cancelled.clear()
+                api.oai_next = 0
+                task = asyncio.create_task(api.retrieve(EuropeRequest(pmcid="PMC123")))
+                await asyncio.wait_for(started.wait(), 1)
+                task.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await task
+                self.assertTrue(cancelled.is_set())
+                self.assertFalse(api.oai_slot.locked())
+
+        asyncio.run(run())
 
     def test_evidence_endpoint_checks_ownership_and_rejects_duplicate_or_unknown_ids(self):
         sources = [{"id": "S1", "abstract": "The calibration sample had a known transmission value."}]
