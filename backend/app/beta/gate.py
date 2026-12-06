@@ -1,17 +1,21 @@
 import asyncio
 import json
+import logging
 import re
 import shutil
+import time
+from collections import Counter
 from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 import httpx
+from starlette.background import BackgroundTask
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from ..config import origin
 from ..core import APIError, MAX_REQUEST, TOKEN, request_bytes, request_json, sha256
-from .auth import SupabaseAuth
+from .auth import INVALID, OTP, SupabaseAuth
 from .store import BetaStore, DEFAULTS, IDENTITY, MAXIMUM, MiB, email_address, exceeded
 
 COOKIE = "__Host-scrapetx-beta"
@@ -24,6 +28,8 @@ UPLOAD = re.compile(r"/api/(?:scientific/documents|docking/jobs|scientific/stati
 SESSION = re.compile(r"/api/research-sessions/[a-z0-9_-]{1,128}(?:/[a-f0-9]{64}/resume)?\Z")
 DISABLED = ("/api/library-sync/mendeley", "/api/integrations/mcp")
 FILE_FIELDS = ("receptor", "ligand")
+LOGGER = logging.getLogger("scrapetx.beta")
+AUTH_FAILURE_DELAY = .35
 
 
 def beta_enabled(settings):
@@ -112,6 +118,7 @@ class Beta:
         self.job_admission = asyncio.Lock()
         self.archives = asyncio.Semaphore(1)
         self.writes = asyncio.Semaphore(6)
+        self.email_sends = asyncio.Semaphore(4)
         self.queues = ()
         self.probed_at = 0
 
@@ -161,6 +168,10 @@ class Beta:
         account = await self.require_owner()
         await self.store.charge(account, {"externalDaily": 1})
 
+    async def on_external_response(self, response):
+        if response.is_error and response.url.host not in self.private_hosts | {"generativelanguage.googleapis.com"}:
+            LOGGER.info('{"event":"provider_rejected","family":"public-source","status":%d}', response.status_code)
+
     async def external(self, owner):
         await self.store.charge(await self.require_owner(owner), {"externalDaily": 1})
 
@@ -172,6 +183,20 @@ class Beta:
         if sum(row["workspace_hash"] in owners and row["status"] in {"queued", "running"}
                for queue in rows for row in queue) >= limits["scienceActive"]:
             raise exceeded("scienceActive")
+
+    async def operational_status(self, science, docking):
+        health, usage, *queue_rows = await asyncio.gather(self.health(science), self.store.usage(),
+            *(queue.usage() for queue in self.queues), docking.status_counts(), return_exceptions=True)
+        if isinstance(health, Exception) or isinstance(usage, Exception):
+            raise APIError(503, "The private beta operation check is unavailable.")
+        statuses = ("queued", "running", "completed", "failed", "cancelled")
+        queues = {}
+        labels = ("scientific", "research_sessions")[:len(self.queues)] + ("docking",)
+        for name, rows in zip(labels, queue_rows, strict=True):
+            counts = Counter(row.get("status") for row in rows) if isinstance(rows, list) else rows
+            queues[name] = {status: counts.get(status, 0) for status in statuses} if isinstance(counts, dict) else None
+        return {"health": health, "queues": queues, "freeFloorBytes": self.disk_floor,
+                "usage": {key: usage[key] for key in ("from", "counts", "gemini")}}
 
     async def admit_request(self, account, path, request):
         if request.method not in WRITE:
@@ -204,6 +229,40 @@ class Beta:
         response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="strict", path="/")
         return response
 
+    async def deliver_code(self, email):
+        if self.email_sends.locked():
+            LOGGER.info('{"event":"beta_email_busy"}')
+            return
+        async with self.email_sends:
+            if not await self.store.allow_contact(email):
+                return
+            try:
+                await self.auth.send(email)
+            except APIError:
+                LOGGER.info('{"event":"beta_email_unavailable"}')
+
+    async def verify_address(self, email, code):
+        if not isinstance(code, str) or not OTP.fullmatch(code.strip()):
+            raise APIError(400, "Enter the six-digit code from your email.")
+        started = time.monotonic()
+        try:
+            mode = "email" if await self.store.approved(email, "email") else "invite"
+            if not await self.store.approved(email, mode):
+                raise APIError(401, INVALID)
+            try:
+                identity = await self.auth.verify(email, code, mode)
+            except APIError as error:
+                # Recover a completed email verification if creating the app session was interrupted.
+                if mode != "invite" or error.status != 401:
+                    raise
+                identity = await self.auth.verify(email, code, "email")
+            return await self.store.session(identity, email, mode)
+        except APIError as error:
+            if error.status == 503:
+                LOGGER.info('{"event":"beta_verification_unavailable"}')
+            await asyncio.sleep(max(0, AUTH_FAILURE_DELAY - (time.monotonic() - started)))
+            raise APIError(401, INVALID) from error
+
     async def dispatch(self, request, account, digest, route):
         from .data import account_export  # The archive module is only needed on export.
         method = request.method
@@ -223,21 +282,10 @@ class Beta:
             await self.store.prune()
             await self.store.throttle("peer:" + peer, "auth_" + route, 30 if route == "code" else 80, 600)
             await self.store.throttle("email:" + email, "auth_" + route, 3 if route == "code" else 8, 600)
+            await self.store.throttle("beta-auth", "auth_" + route, 60 if route == "code" else 250, 600)
             if route == "code":
-                if await self.store.allow_contact(email):
-                    await self.auth.send(email)
-                return JSONResponse({"ok": True})
-            mode = "email" if await self.store.approved(email, "email") else "invite"
-            if not await self.store.approved(email, mode):
-                raise APIError(401, "The email or code could not be verified.")
-            try:
-                identity = await self.auth.verify(email, body.get("code"), mode)
-            except APIError as error:
-                # An approved invite survives a failed session write after Supabase verified the address.
-                if mode != "invite" or error.status != 401:
-                    raise
-                identity = await self.auth.verify(email, body.get("code"), "email")
-            token = await self.store.session(identity, email, mode)
+                return JSONResponse({"ok": True}, background=BackgroundTask(self.deliver_code, email))
+            token = await self.verify_address(email, body.get("code"))
             await self.store.logout(digest)
             response = JSONResponse({"ok": True})
             response.set_cookie(COOKIE, token, max_age=self.store.lifetime, secure=True, httponly=True,

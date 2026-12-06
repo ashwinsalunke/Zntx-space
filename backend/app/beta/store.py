@@ -12,15 +12,18 @@ from ..core import APIError, sha256
 MiB = 1024 * 1024
 DEFAULTS = {
     "researchDaily": 8, "geminiDaily": 16, "globalGeminiDaily": 100,
+    "geminiTokensDaily": 2_000_000, "globalGeminiTokensDaily": 8_000_000,
     "uploadsDaily": 20, "fileBytes": 6 * MiB, "storageBytes": 128 * MiB,
     "scienceActive": 3, "dockingDaily": 3, "externalDaily": 200, "globalExternalDaily": 1600,
 }
 MAXIMUM = {
     "researchDaily": 50, "geminiDaily": 150, "globalGeminiDaily": 2000,
+    "geminiTokensDaily": 20_000_000, "globalGeminiTokensDaily": 100_000_000,
     "uploadsDaily": 100, "fileBytes": 8 * MiB, "storageBytes": 512 * MiB,
     "scienceActive": 8, "dockingDaily": 25, "externalDaily": 1000, "globalExternalDaily": 12000,
 }
-GLOBAL = {"geminiDaily": "globalGeminiDaily", "externalDaily": "globalExternalDaily"}
+GLOBAL = {"geminiDaily": "globalGeminiDaily", "geminiTokensDaily": "globalGeminiTokensDaily",
+          "externalDaily": "globalExternalDaily"}
 IDENTITY = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\Z")
 EMAIL = re.compile(r"[^\s@]{1,64}@[a-z0-9](?:[a-z0-9.-]{0,185}[a-z0-9])?\.[a-z0-9]{2,24}\Z")
 SQL = """
@@ -47,6 +50,10 @@ CREATE TABLE IF NOT EXISTS model_usage(
     observed INTEGER NOT NULL DEFAULT 0, input INTEGER NOT NULL DEFAULT 0, output INTEGER NOT NULL DEFAULT 0,
     reasoning INTEGER NOT NULL DEFAULT 0, priced INTEGER NOT NULL DEFAULT 0, usd REAL NOT NULL DEFAULT 0,
     PRIMARY KEY(day,account,kind));
+CREATE TABLE IF NOT EXISTS model_reservations(
+    id TEXT PRIMARY KEY, account TEXT NOT NULL, day INTEGER NOT NULL,
+    tokens INTEGER NOT NULL CHECK(tokens > 0), settled INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS model_reservations_day ON model_reservations(day);
 CREATE TABLE IF NOT EXISTS audit(
     id INTEGER PRIMARY KEY, time INTEGER NOT NULL, action TEXT NOT NULL, actor TEXT NOT NULL, target TEXT NOT NULL);
 """
@@ -125,6 +132,7 @@ class BetaStore:
             db.execute("DELETE FROM sessions WHERE expires<=? OR seen<=?", (now, now - self.idle))
             db.execute("DELETE FROM counters WHERE window>0 AND window<?", (now - 90 * 86400,))
             db.execute("DELETE FROM model_usage WHERE day<?", (now - 90 * 86400,))
+            db.execute("DELETE FROM model_reservations WHERE day<?", (now - 2 * 86400,))
             db.execute("DELETE FROM audit WHERE time<?", (now - 90 * 86400,))
         await self.run(work, write=True)
         self.pruned = now
@@ -211,6 +219,12 @@ class BetaStore:
         if digest:
             await self.run(lambda db: db.execute("DELETE FROM sessions WHERE digest=?", (digest,)).rowcount, write=True)
 
+    async def clear_sessions(self):
+        def work(db):
+            db.execute("DELETE FROM sessions")
+            self.audit(db, "restored_sessions_revoked", "operator")
+        await self.run(work, write=True)
+
     async def status(self, actor, target, status, *, self_service=False):
         def work(db):
             row = db.execute("SELECT status,role FROM accounts WHERE id=?", (target,)).fetchone()
@@ -288,28 +302,50 @@ class BetaStore:
         if not value:
             raise exceeded(resource)
 
-    async def charge(self, account, debits, *, file_bytes=0):
-        now = self.now
-        def work(db):
-            if not db.execute("SELECT 1 FROM accounts WHERE id=? AND status='active'", (account,)).fetchone():
-                raise APIError(403, "This beta workspace is unavailable.", "BETA_INACTIVE")
-            values = self.current_limits(db)
-            if file_bytes and file_bytes > values["fileBytes"]:
-                raise APIError(413, "The selected files exceed the beta upload size limit.", "BETA_FILE_LIMIT")
-            window = now - now % 86400
-            for resource, amount in debits.items():
-                if not amount:
-                    continue
-                self.increment(db, account, resource, 0 if resource == "storageBytes" else window, amount, values[resource])
-                if resource in GLOBAL:
-                    self.increment(db, "*", resource, window, amount, values[GLOBAL[resource]])
-        await self.run(work, write=True)
+    def debit(self, db, account, debits, window, file_bytes=0):
+        if not db.execute("SELECT 1 FROM accounts WHERE id=? AND status='active'", (account,)).fetchone():
+            raise APIError(403, "This beta workspace is unavailable.", "BETA_INACTIVE")
+        values = self.current_limits(db)
+        if file_bytes > values["fileBytes"]:
+            raise APIError(413, "The selected files exceed the beta upload size limit.", "BETA_FILE_LIMIT")
+        for resource, amount in debits.items():
+            if not amount:
+                continue
+            self.increment(db, account, resource, 0 if resource == "storageBytes" else window, amount, values[resource])
+            if resource in GLOBAL:
+                self.increment(db, "*", resource, window, amount, values[GLOBAL[resource]])
 
-    async def record_model(self, account, receipt):
-        day = self.now // 86400 * 86400
-        incoming, outgoing, reasoning, cost = (receipt[name] for name in ("inputTokens", "outputTokens", "reasoningTokens", "estimatedUsd"))
-        observed = any(value is not None for value in (incoming, outgoing, reasoning))
+    async def charge(self, account, debits, *, file_bytes=0):
+        window = self.now // 86400 * 86400
+        await self.run(lambda db: self.debit(db, account, debits, window, file_bytes), write=True)
+
+    async def reserve_model(self, account, tokens):
+        attempt = secrets.token_hex(16)
+        window = self.now // 86400 * 86400
         def work(db):
+            self.debit(db, account, {"geminiDaily": 1, "geminiTokensDaily": tokens}, window)
+            db.execute("INSERT INTO model_reservations(id,account,day,tokens) VALUES(?,?,?,?)",
+                       (attempt, account, window, tokens))
+        await self.run(work, write=True)
+        return attempt
+
+    async def record_model(self, account, attempt, receipt):
+        incoming, outgoing, reasoning, cost = (receipt[name] for name in ("inputTokens", "outputTokens", "reasoningTokens", "estimatedUsd"))
+        total = receipt["totalTokens"]
+        known = incoming is not None and (outgoing is not None or receipt["kind"] == "embedding")
+        if total is not None or known:
+            total = max(total or 0, (incoming or 0) + (outgoing or 0) + (reasoning or 0))
+        observed = any(value is not None for value in (incoming, outgoing, reasoning, total))
+
+        def work(db):
+            reservation = db.execute("""UPDATE model_reservations SET settled=1
+                WHERE id=? AND account=? AND settled=0 RETURNING day,tokens""", (attempt, account)).fetchone()
+            if not reservation:
+                return
+            day, reserved = reservation
+            if total is not None:
+                db.executemany("""UPDATE counters SET total=total+? WHERE subject=? AND window=?
+                    AND resource='geminiTokensDaily'""", ((total - reserved, subject, day) for subject in (account, "*")))
             db.executemany("""INSERT INTO model_usage VALUES(?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(day,account,kind) DO UPDATE SET observed=observed+excluded.observed,
                 input=input+excluded.input,output=output+excluded.output,reasoning=reasoning+excluded.reasoning,

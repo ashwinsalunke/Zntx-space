@@ -72,6 +72,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             if beta:
                 cleanup.enter_context(volume_lock(beta.root))
                 services.event_hooks["request"].append(beta.on_external)
+                services.event_hooks["response"].append(beta.on_external_response)
                 await beta.start()
             workspace_key = beta.auth.secret if beta else publishable
             app.state.workspaces = WorkspaceStore(settings.sqlite, PostgrestWorkspace(
@@ -138,7 +139,7 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
             ready = all(health[key] for key in ("database", "scientific", "compatibility")) and health["freeBytes"] >= beta.disk_floor
         else:
             ready = not science or (await science.status())["ready"]
-        return JSONResponse({"ok": bool(ready)}, 200 if ready else 503)
+        return JSONResponse({"ok": bool(ready)}, 200 if ready else 503, headers={"Cache-Control": "no-store"})
 
     async def owned_operation(request, handler):
         if not gated:
@@ -178,6 +179,14 @@ def create_app(settings=None, *, compatibility_transport=None, service_transport
         if not gated:
             raise APIError(404, "API endpoint not found.")
         return await owned_operation(request, charge)
+
+    @app.get("/internal/v1/beta/operations")
+    async def operational_status(request: Request):
+        if not gated:
+            raise APIError(404, "API endpoint not found.")
+        private_credential(request, settings.token)
+        report = await request.app.state.beta.operational_status(request.app.state.science, request.app.state.docking)
+        return JSONResponse(report, headers={"Cache-Control": "no-store"})
 
     @app.post("/internal/v1/scientific/submit")
     async def submit_scientific(request: Request):

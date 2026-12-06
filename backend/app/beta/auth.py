@@ -32,7 +32,7 @@ class SupabaseAuth:
 
     async def send(self, email):
         response = await self.request("/otp", data={"email": email, "create_user": False})
-        if response.status_code >= 500:
+        if not response.is_success:
             raise APIError(503, "The email service is temporarily unavailable.")
 
     async def verify(self, email, code, mode):

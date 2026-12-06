@@ -35,6 +35,8 @@ class Fixture:
         self.compatibility = []
         self.gen_calls = 0
         self.outside_calls = 0
+        self.mail_status = 200
+        self.gemini_statuses = []
         self.purged_workspaces = []
         self.deleted_identities = []
         self.env = {
@@ -73,7 +75,7 @@ class Fixture:
             body = json.loads(request.content)
             assert body["create_user"] is False
             self.mail[body["email"]] = "email"
-            return httpx.Response(200, json={})
+            return httpx.Response(self.mail_status, json={})
         if path == "/auth/v1/verify":
             body = json.loads(request.content)
             email = body["email"]
@@ -116,6 +118,8 @@ class Fixture:
             return httpx.Response(200, json={"ok": True, "version": "1.2.0", "jats": True, "rdkit": True})
         if request.url.host == "generativelanguage.googleapis.com":
             self.gen_calls += 1
+            if self.gemini_statuses:
+                return httpx.Response(self.gemini_statuses.pop(0), json={})
             return httpx.Response(200, json={"usageMetadata": {
                 "promptTokenCount": 1200, "candidatesTokenCount": 140, "thoughtsTokenCount": 20,
             }, "candidates": []})
@@ -213,6 +217,25 @@ class PrivateBeta(unittest.TestCase):
         self.assertEqual(self.client.post("/api/beta/verify", json={**request, "code": "703152"}).status_code, 401)
         self.assertIn(MEMBER, self.fixture.mail)
 
+    def test_code_endpoint_does_not_show_provider_failure_or_roster_membership(self):
+        self.sign_in()
+        self.fixture.mail_status = 503
+        enrolled = self.client.post("/api/beta/code", json={"email": ADMIN})
+        unknown = self.client.post("/api/beta/code", json={"email": "unknown@example.test"})
+        self.assertEqual((enrolled.status_code, enrolled.json()), (200, {"ok": True}))
+        self.assertEqual((unknown.status_code, unknown.json()), (enrolled.status_code, enrolled.json()))
+        self.assertEqual(self.fixture.paths.count(("/auth/v1/otp", "POST")), 1)
+
+    def test_operations_requires_private_service_identity_and_returns_totals_only(self):
+        self.sign_in()
+        endpoint = "/internal/v1/beta/operations"
+        self.assertEqual(self.client.get(endpoint).status_code, 401)
+        result = self.client.get(endpoint, headers={"Authorization": "Bearer " + INTERNAL})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(set(result.json()["queues"]), {"scientific", "research_sessions", "docking"})
+        self.assertNotIn(ADMIN, result.text)
+        self.assertNotIn(OWNER, result.text)
+
     def test_upload_docking_research_and_model_enforcement_at_ingress_and_provider(self):
         self.sign_in()
         self.assertEqual(self.client.put("/api/beta/admin/limits", json={
@@ -237,6 +260,7 @@ class PrivateBeta(unittest.TestCase):
         self.assertEqual(self.fixture.gen_calls, 1)
         usage = self.client.get("/api/beta/usage").json()
         self.assertEqual(usage["counts"]["geminiDaily"], 1)
+        self.assertEqual(usage["counts"]["geminiTokensDaily"], 1360)
         self.assertEqual(usage["gemini"]["inputTokens"], 1200)
         self.assertEqual(usage["gemini"]["outputTokens"], 140)
         self.assertAlmostEqual(usage["gemini"]["estimatedUsd"], .00054)
@@ -254,6 +278,51 @@ class PrivateBeta(unittest.TestCase):
 
 
 class Controls(unittest.IsolatedAsyncioTestCase):
+    async def test_concurrent_token_gate_and_idempotent_provider_receipts(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            store = BetaStore(Path(scratch) / "control.sqlite", "4" * 64, {ADMIN}, {
+                "geminiTokensDaily": 300, "globalGeminiTokensDaily": 300,
+            })
+            await store.start()
+            await store.session(OWNER, ADMIN, "invite")
+            await store.invite(OWNER, MEMBER)
+            await store.session(RESEARCHER, MEMBER, "invite")
+            incoming = [OWNER, RESEARCHER] * 4
+            attempts = await asyncio.gather(*(store.reserve_model(owner, 140) for owner in incoming), return_exceptions=True)
+            admitted = [(owner, result) for owner, result in zip(incoming, attempts) if isinstance(result, str)]
+            self.assertEqual(len(admitted), 2)
+            self.assertTrue(all(isinstance(value, str) or isinstance(value, APIError) and value.status == 429 for value in attempts))
+            self.assertEqual((await store.usage())["counts"], {"geminiDaily": 2, "geminiTokensDaily": 280})
+            account, token = admitted[0]
+            receipt = {"kind": "generation", "inputTokens": 10, "outputTokens": 10, "reasoningTokens": 1,
+                       "totalTokens": 25, "estimatedUsd": 0.00005}
+            await asyncio.gather(*(store.record_model(account, token, receipt) for _ in range(3)))
+            usage = await store.usage()
+            self.assertEqual(usage["counts"]["geminiTokensDaily"], 165)
+            self.assertEqual(usage["gemini"]["tokenReceipts"], 1)
+            self.assertAlmostEqual(usage["gemini"]["estimatedUsd"], .00005)
+            await store.reserve_model(OWNER, 130)
+            with self.assertRaises(APIError):
+                await store.reserve_model(RESEARCHER, 10)
+
+    async def test_expiring_invitations_and_restored_session_revocation(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            clock = [7_200_000]
+            store = BetaStore(Path(scratch) / "control.sqlite", "4" * 64, {ADMIN}, clock=lambda: clock[0])
+            await store.start()
+            await store.session(OWNER, ADMIN, "invite")
+            await store.invite(OWNER, MEMBER)
+            self.assertTrue(await store.approved(MEMBER, "invite"))
+            clock[0] += 86_400
+            self.assertFalse(await store.approved(MEMBER, "invite"))
+            with self.assertRaises(APIError):
+                await store.session(RESEARCHER, MEMBER, "invite")
+            scope = await store.scope(OWNER)
+            token = await store.session(OWNER, ADMIN, "email")
+            await store.clear_sessions()
+            self.assertIsNone(await store.authenticate(sha256(token)))
+            self.assertEqual(await store.scope(OWNER), scope)
+
     async def test_updated_operator_allowlist_changes_roles_and_revokes_sessions(self):
         with tempfile.TemporaryDirectory() as scratch:
             control = Path(scratch) / "control.sqlite"

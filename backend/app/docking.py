@@ -57,6 +57,9 @@ class Docking:
             return cursor.rowcount == 1
         return await self.operation(update, False)
 
+    async def status_counts(self):
+        return await self.operation(lambda db: dict(db.execute("SELECT status,count(*) FROM jobs GROUP BY status")), {})
+
     async def start(self):
         await self.recover("failed", "The docking server restarted before this run completed. Start a new run.")
         self.loop = asyncio.create_task(self.worker())

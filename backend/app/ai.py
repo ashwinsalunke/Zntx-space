@@ -22,6 +22,8 @@ MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}\Z")
 COMPATIBLE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,119}\Z")
 GOOGLE = "https://generativelanguage.googleapis.com/v1beta/models/"
 RESPONSE_BYTES = 1024 * 1024
+TOKENIZATION_MARGIN = 4096
+THINKING_RESERVE = 65_536
 LOGGER = logging.getLogger("scrapetx.ai")
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -286,23 +288,27 @@ class AIProvider:
         if self.slots.locked():
             return Response(status_code=429)
         body = compact_json(payload)
+        token_reserve = (len(body) + TOKENIZATION_MARGIN + THINKING_RESERVE + payload["generationConfig"]["maxOutputTokens"]
+                         if self.beta and operation != "embedding" else len(body) + TOKENIZATION_MARGIN)
         timeout = 18 if operation == "embedding" else 50
         async with self.slots:
             try:
                 async with asyncio.timeout(timeout):
-                    status, data, error = await self.send(endpoint, body, native)
+                    status, data, error = await self.send(endpoint, body, native, token_reserve)
                     attempts, used_alternate = 1, operation == "alternate"
                     if operation == "capacity" and status == 503:
                         await asyncio.sleep(self.retry_delay)
-                        status, data, error = await self.send(endpoint, body, native)
+                        status, data, error = await self.send(endpoint, body, native, token_reserve)
                         attempts += 1
                         if status == 503 and native and config.alternate:
-                            status, data, error = await self.send(GOOGLE + config.alternate + ":generateContent", body, native)
+                            status, data, error = await self.send(GOOGLE + config.alternate + ":generateContent", body, native, token_reserve)
                             attempts += 1
                             used_alternate = True
             except (httpx.TimeoutException, TimeoutError):
+                LOGGER.info('{"event":"provider_timeout","family":"gemini"}')
                 return Response(status_code=504, headers={"X-Scrapetx-Failure": "timeout"})
             except httpx.RequestError:
+                LOGGER.info('{"event":"provider_unavailable","family":"gemini"}')
                 return Response(status_code=502, headers={"X-Scrapetx-Failure": "unavailable"})
         result = {"Cache-Control": "no-store", "X-Scrapetx-Attempts": str(attempts),
                   "X-Scrapetx-Alternate": "1" if used_alternate else "0"}
@@ -310,12 +316,13 @@ class AIProvider:
             result["X-Scrapetx-Failure"] = error
         return Response(data, status, result, media_type="application/json")
 
-    async def send(self, endpoint, body, native):
+    async def send(self, endpoint, body, native, token_reserve):
         began = time.monotonic()
-        account = None
+        account, attempt = None, None
         if self.beta:
             account = await self.beta.require_owner()
-            await self.beta.store.charge(account, {"geminiDaily": 1})
+            # Use a conservative allowance without sending the source to a second API.
+            attempt = await self.beta.store.reserve_model(account, token_reserve)
         config = self.config
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if config.api_key:
@@ -323,6 +330,7 @@ class AIProvider:
         provider_timeout = httpx.Timeout(50, connect=4, pool=3)
         async with self.client.stream("POST", endpoint, content=body, headers=headers, follow_redirects=False, timeout=provider_timeout) as wire:
             if not wire.is_success:
+                LOGGER.info('{"event":"provider_rejected","family":"gemini","status":%d}', wire.status_code)
                 return (502, b"", "unavailable") if 300 <= wire.status_code < 400 else (wire.status_code, b"", "")
             size = wire.headers.get("content-length", "")
             if size.isdecimal() and (len(size) > 10 or int(size) > RESPONSE_BYTES):
@@ -339,7 +347,7 @@ class AIProvider:
             usage = usage_estimate("embedding" if endpoint.endswith(":batchEmbedContents") else "generation", self.env,
                                    parsed if isinstance(parsed, dict) else None)
             if account:
-                await self.beta.store.record_model(account, usage)
+                await self.beta.store.record_model(account, attempt, usage)
             LOGGER.info("provider_complete status=%d ms=%.1f input_tokens=%s output_tokens=%s", wire.status_code,
                         (time.monotonic() - began) * 1000, usage["inputTokens"], usage["outputTokens"])
             return wire.status_code, bytes(result), ""

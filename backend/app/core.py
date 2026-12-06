@@ -30,12 +30,14 @@ SECURITY_HEADERS = {
 
 
 def configure_logging():
-    if not LOGGER.handlers:
-        handler = logging.StreamHandler()
-        handler.setFormatter(logging.Formatter("%(message)s"))
-        LOGGER.addHandler(handler)
-        LOGGER.propagate = False
-    LOGGER.setLevel(logging.INFO)
+    for name in ("scrapetx.api", "scrapetx.ai", "scrapetx.beta"):
+        logger = logging.getLogger(name)
+        if not logger.handlers:
+            handler = logging.StreamHandler()
+            handler.setFormatter(logging.Formatter("%(message)s"))
+            logger.addHandler(handler)
+            logger.propagate = False
+        logger.setLevel(logging.INFO)
 
 
 class APIError(Exception):

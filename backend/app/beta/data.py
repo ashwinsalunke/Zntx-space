@@ -228,6 +228,7 @@ async def purge(beta, account):
         db.execute("DELETE FROM scopes WHERE account=?", (account,))
         db.execute("DELETE FROM counters WHERE subject=?", (account,))
         db.execute("DELETE FROM model_usage WHERE account=?", (account,))
+        db.execute("DELETE FROM model_reservations WHERE account=?", (account,))
         db.execute("UPDATE accounts SET email=?,status='deleted' WHERE id=?", (account + "@deleted.invalid", account))
         beta.store.audit(db, "purged", "operator", account)
     await beta.store.run(done, write=True)
@@ -247,8 +248,13 @@ async def maintenance(command, target):
                 raise APIError(503, "Verify the dedicated beta database and Auth settings before sending an invitation.")
             await beta.auth.invite(target)
             return
-        if command != "purge" or not IDENTITY.fullmatch(target):
-            raise ValueError("Supply purge and a verified account ID, or invite-operator and a configured email.")
+        if command == "clear-sessions" and target is None:
+            with volume_lock(beta.root):
+                await beta.store.start()
+                await beta.store.clear_sessions()
+            return
+        if command != "purge" or not IDENTITY.fullmatch(target or ""):
+            raise ValueError("Use purge with a verified account ID, clear-sessions, or invite-operator with its configured email.")
         with volume_lock(beta.root):
             await beta.start()
             if not beta.safe_storage:
@@ -260,8 +266,8 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Private beta operator maintenance")
-    parser.add_argument("command", choices=("purge", "invite-operator"))
-    parser.add_argument("target")
+    parser.add_argument("command", choices=("purge", "invite-operator", "clear-sessions"))
+    parser.add_argument("target", nargs="?")
     args = parser.parse_args()
     try:
         asyncio.run(maintenance(args.command, args.target))

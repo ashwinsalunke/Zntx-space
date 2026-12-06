@@ -10,6 +10,7 @@ const usd = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD
 const labels = {
   researchDaily: "Research sessions per day", geminiDaily: "Gemini requests per account per day",
   globalGeminiDaily: "Gemini requests across the beta per day", uploadsDaily: "Files per day",
+  geminiTokensDaily: "Gemini token budget per account per day", globalGeminiTokensDaily: "Gemini token budget across the beta per day",
   fileBytes: "Upload size in bytes", storageBytes: "Lifetime ingest budget in bytes",
   scienceActive: "Active scientific jobs per account", dockingDaily: "Docking submissions per day",
   externalDaily: "Provider requests per account per day", globalExternalDaily: "Provider requests across the beta per day",
@@ -146,6 +147,7 @@ function Usage({ value, aggregate = false }) {
   const rows = [
     ["Research session requests", counts.researchDaily, aggregate ? null : limits.researchDaily],
     ["Gemini requests sent or attempted", counts.geminiDaily, aggregate ? limits.globalGeminiDaily : limits.geminiDaily],
+    ["Gemini tokens used or reserved", counts.geminiTokensDaily, aggregate ? limits.globalGeminiTokensDaily : limits.geminiTokensDaily],
     ["External provider requests", counts.externalDaily, aggregate ? limits.globalExternalDaily : limits.externalDaily],
     ["File submissions", counts.uploadsDaily, aggregate ? null : limits.uploadsDaily],
     ["Docking submissions", counts.dockingDaily, aggregate ? null : limits.dockingDaily],
