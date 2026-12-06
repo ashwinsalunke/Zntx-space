@@ -1,4 +1,4 @@
-import { getWorkspaceToken } from "./workspace-scope.js";
+import { betaAccount, getWorkspaceToken } from "./workspace-scope.js";
 import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolQuestions } from "./tool-examples.js";
 import React, { useEffect, useState } from "react";
@@ -159,11 +159,11 @@ export default function Integrations() {
             <CheckCircle2 size={13} />
             {config?.cloud ? "Connected cloud storage" : "Local storage"}
           </span>
-          <p>
+          {betaAccount() ? <p>Your records are isolated by your signed-in beta account.</p> : <p>
             Your library, drafts, review projects, and chats are isolated by a
             random workspace key held in this browser. No login screen is
             required.
-          </p>
+          </p>}
           <div className="integration-actions">
             <Button icon={Download} onClick={backup}>
               Export backup
@@ -178,7 +178,7 @@ export default function Integrations() {
               />
             </label>
           </div>
-          <p className="integration-hint">
+          {!betaAccount() && <><p className="integration-hint">
             Clearing browser storage loses access unless you keep a backup or
             workspace key. Treat the key as a password.
           </p>
@@ -218,7 +218,7 @@ export default function Integrations() {
             >
               Use this workspace
             </Button>
-          </details>
+          </details></>}
         </article>
         <article className="integration-card">
           <span className="integration-icon">

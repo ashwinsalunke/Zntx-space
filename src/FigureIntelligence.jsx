@@ -1,4 +1,4 @@
-import { getWorkspaceToken } from "./workspace-scope.js";
+import { workspaceHeaders } from "./workspace-scope.js";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { ArrowRight, Download, ExternalLink, FlaskConical, ImageOff, ScanLine } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -39,7 +39,7 @@ function RegionPreview({ report, doc, pdf, page, cancel, receive }) {
     const header = report.projectId ? { "X-Research-Project": report.projectId } : {};
     fetch(jobPath(report.id) + "/figure-preview", {
       method: "POST", signal: controller.signal,
-      headers: { ...header, "Content-Type": "application/json", "X-Workspace-Token": getWorkspaceToken() || "" },
+      headers: { ...header, "Content-Type": "application/json", ...workspaceHeaders() },
       body: JSON.stringify({ documentId: doc.id, fileId: pdf.id, page }),
     }).then(async response => {
       if (!response.ok) throw Error((await response.json()).error || "The PDF page could not be rendered.");

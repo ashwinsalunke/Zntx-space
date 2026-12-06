@@ -1,0 +1,20 @@
+header {
+	Strict-Transport-Security "max-age=31536000"
+	Referrer-Policy "no-referrer"
+	X-Content-Type-Options "nosniff"
+	Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+	-Server
+}
+request_body {
+	max_size 12MiB
+}
+@internal path /internal /internal/* /_private /_private/*
+respond @internal 404
+reverse_proxy backend:5180 {
+	header_up -X-Scrapetx-Internal
+	header_up -X-Scrapetx-Workspace-Hash
+	transport http {
+		dial_timeout 3s
+		response_header_timeout 195s
+	}
+}

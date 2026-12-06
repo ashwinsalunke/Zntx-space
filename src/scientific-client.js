@@ -1,4 +1,4 @@
-import { getWorkspaceToken } from "./workspace-scope.js";
+import { workspaceHeaders } from "./workspace-scope.js";
 import { useEffect, useState } from "react";
 import { api } from "./lib.js";
 import { SCIENCE_FILE_BYTES, SCIENCE_MAX_FILES, SCIENCE_UPLOAD_TYPE } from "../shared/scientific-data.js";
@@ -13,7 +13,7 @@ export function scienceFilePath(id, file) {
 
 export async function scienceFile(id, file, signal) {
   const response = await fetch(scienceFilePath(id, file), {
-    signal, headers: { "X-Workspace-Token": getWorkspaceToken() || "" },
+    signal, headers: { ...workspaceHeaders() },
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));

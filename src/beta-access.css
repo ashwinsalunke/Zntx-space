@@ -1,0 +1,23 @@
+.beta-access { min-height: 100svh; padding: clamp(20px, 5vw, 60px); display: grid; align-content: start; gap: clamp(24px, 8vh, 88px); }
+.beta-access-card { width: min(100%, 560px); margin-inline: auto; padding: clamp(20px, 5vw, 38px); border: 1px solid var(--line); background: var(--surface); border-radius: 14px; }
+.beta-access h1, .beta-account-page h1 { line-height: 1.2; margin-top: 0; font-size: clamp(1.65rem, 3.4vw, 2.5rem); }
+.beta-access-card form { display: grid; gap: 12px; margin: 20px 0; }
+.beta-access-buttons { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.beta-access-buttons .btn, .beta-account-page .btn { min-height: 44px; }
+.beta-access-error { padding: 10px; background: #fff4f1; border: 1px solid #e8c3ba; border-radius: 8px; color: #812e23; }
+.beta-account-page { display: grid; gap: 14px; max-width: 1000px; }
+.beta-account-page header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; }
+.beta-account-page h1 svg { vertical-align: middle; color: #496457; }
+.beta-access-pane { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: clamp(14px, 3vw, 22px); min-width: 0; }
+.beta-access-pane h2 { margin-top: 0; }
+.beta-access-pane form > button { margin-top: 12px; }
+.beta-limit-grid, .beta-usage { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%, 220px),1fr)); gap: 12px; }
+.beta-usage div { padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.beta-usage dd { margin: 4px 0 0; font-weight: 700; }
+.beta-invite-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.beta-invite-form label { flex: 1 1 260px; }
+.beta-invite-form button { margin-top: 0; }
+.beta-admin-list { list-style: none; padding: 0; }
+.beta-admin-list li { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; align-items: center; border-top: 1px solid var(--line); padding: 8px 0; overflow-wrap: anywhere; }
+.beta-admin-list small { display: block; }
+.beta-delete { color: #812e23; }

@@ -1,0 +1,140 @@
+x-sandbox: &sandbox
+  init: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  logging:
+    driver: local
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  edge:
+    <<: *sandbox
+    build:
+      context: .
+      dockerfile: deployment/beta/Proxy.Dockerfile
+    environment:
+      SCRAPETX_BETA_HOST: "${SCRAPETX_BETA_HOST:?Set the beta hostname}"
+    ports:
+      - "${SCRAPETX_BETA_BIND:-127.0.0.1}:${SCRAPETX_BETA_HTTP_PORT:-8080}:8080"
+      - "${SCRAPETX_BETA_BIND:-127.0.0.1}:${SCRAPETX_BETA_HTTPS_PORT:-8443}:8443"
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    volumes:
+      - proxy-data:/data
+      - proxy-config:/config
+    networks:
+      edge:
+        ipv4_address: 172.30.77.14
+    depends_on:
+      backend:
+        condition: service_healthy
+    mem_limit: 160m
+    cpus: 0.35
+
+  backend:
+    <<: *sandbox
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: "${SCRAPETX_BETA_BACKEND_ENV:?Use a private beta runtime file}"
+    environment:
+      NODE_ENV: production
+      APP_ORIGIN: "${APP_ORIGIN:?Set the exact HTTPS origin}"
+      TRUST_PROXY: "1"
+      FORWARDED_ALLOW_IPS: "172.30.77.14"
+      SUPABASE_URL: "${SUPABASE_URL:?Use a dedicated beta Supabase project}"
+      SUPABASE_PUBLISHABLE_KEY: "${SUPABASE_PUBLISHABLE_KEY:?Set the dedicated beta publishable key}"
+      SCIENTIFIC_SUPABASE_SECRET_KEY: "${SCIENTIFIC_SUPABASE_SECRET_KEY:?Set the dedicated beta secret}"
+      SCIENTIFIC_STORAGE: supabase
+      SCRAPETX_BETA_ENABLED: "1"
+      SCRAPETX_INTERNAL_TOKEN: "${SCRAPETX_INTERNAL_TOKEN:?Set a private backend token}"
+      SCRAPETX_LEGACY_URL: http://legacy:5181
+      SCRAPETX_PYTHON_AI: "1"
+      SCRAPETX_PYTHON_CONNECTIONS: "1"
+      SCRAPETX_PYTHON_MOLECULES: "1"
+      SCRAPETX_PYTHON_SCIENCE: "1"
+      SCRAPETX_PYTHON_DOCKING: "1"
+      SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private scientific token}"
+      SCIENTIFIC_SERVICE_URL: http://scientific-service:8787
+      AI_PROVIDER: google
+      AI_MODEL: "${AI_MODEL:-}"
+      AI_FALLBACK_MODEL: "${AI_FALLBACK_MODEL:-}"
+      SCIENTIFIC_EMBEDDING_MODEL: "${SCIENTIFIC_EMBEDDING_MODEL:-gemini-embedding-001}"
+    read_only: true
+    tmpfs: ["/tmp:size=96m"]
+    volumes:
+      - "${SCRAPETX_BETA_DATA_MOUNT:-workspace}:/app/.data"
+    networks: [edge, services]
+    mem_limit: 640m
+    cpus: 0.8
+
+  legacy:
+    <<: *sandbox
+    build:
+      context: .
+      target: with-docking
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "5181"
+      SUPABASE_URL: "${SUPABASE_URL:?Use a dedicated beta Supabase project}"
+      SCIENTIFIC_SUPABASE_SECRET_KEY: "${SCIENTIFIC_SUPABASE_SECRET_KEY:?Set the dedicated beta secret}"
+      SCIENTIFIC_STORAGE: supabase
+      SCRAPETX_BETA_ENABLED: "1"
+      SCRAPETX_BETA_AI_ENABLED: "${SCRAPETX_BETA_AI_ENABLED:-0}"
+      SCRAPETX_INTERNAL_TOKEN: "${SCRAPETX_INTERNAL_TOKEN:?Set a private backend token}"
+      SCRAPETX_LEGACY_PRIVATE: "1"
+      SCRAPETX_PYTHON_URL: http://backend:5180
+      SCRAPETX_PYTHON_MOLECULES: "1"
+      SCRAPETX_PYTHON_SCIENCE: "1"
+      SCRAPETX_PYTHON_DOCKING: "1"
+      SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private scientific token}"
+      SCIENTIFIC_SERVICE_URL: http://scientific-service:8787
+      AI_PROVIDER: google
+      AI_MODEL: "${AI_MODEL:-}"
+      AI_FALLBACK_MODEL: "${AI_FALLBACK_MODEL:-}"
+      SCIENTIFIC_EMBEDDING_MODEL: "${SCIENTIFIC_EMBEDDING_MODEL:-gemini-embedding-001}"
+    read_only: true
+    tmpfs: ["/tmp:size=64m"]
+    volumes:
+      - "${SCRAPETX_BETA_DATA_MOUNT:-workspace}:/app/.data"
+    networks: [services]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:5181/api/health',{headers:{'X-Scrapetx-Internal':process.env.SCRAPETX_INTERNAL_TOKEN}}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+    mem_limit: 720m
+    cpus: 1.2
+
+  scientific-service:
+    <<: *sandbox
+    build: ./scientific-service
+    environment:
+      SCIENTIFIC_SERVICE_TOKEN: "${SCIENTIFIC_SERVICE_TOKEN:?Set a private scientific token}"
+    read_only: true
+    tmpfs: ["/tmp:size=128m"]
+    networks: [services]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os; from urllib.request import Request, urlopen; urlopen(Request('http://127.0.0.1:8787/v1/health',headers={'Authorization':'Bearer '+os.environ['SCIENTIFIC_SERVICE_TOKEN']}), timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+    mem_limit: 1536m
+    cpus: 1.5
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.77.0/28
+  services: {}
+
+volumes:
+  proxy-data:
+  proxy-config:
+  workspace:

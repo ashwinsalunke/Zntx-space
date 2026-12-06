@@ -1,4 +1,4 @@
-import { getWorkspaceToken } from "./workspace-scope.js";
+import { workspaceHeaders } from "./workspace-scope.js";
 import React, { useEffect, useRef, useState } from "react";
 import { LoaderCircle, Download, ImagePlus } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -15,7 +15,7 @@ export function GeneratedImage({ asset, className = "" }) {
     if (!asset?.id) return;
     fetch("/api/images/" + encodeURIComponent(asset.id), {
       headers: {
-        "X-Workspace-Token": getWorkspaceToken() || "",
+        ...workspaceHeaders(),
       },
       signal: control.signal,
     })

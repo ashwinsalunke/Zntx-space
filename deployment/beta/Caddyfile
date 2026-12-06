@@ -1,0 +1,14 @@
+{
+	admin off
+	http_port 8080
+	https_port 8443
+	auto_https disable_redirects
+}
+
+http://{$SCRAPETX_BETA_HOST} {
+	redir https://{$SCRAPETX_BETA_HOST}{uri} 308
+}
+
+{$SCRAPETX_BETA_HOST} {
+	import /etc/scrapetx/gateway.caddy
+}

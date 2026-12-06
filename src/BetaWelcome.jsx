@@ -7,9 +7,17 @@ import {
   feedbackCategories, exportBetaFeedback, MAX_MESSAGE, readBetaFeedback, removeBetaFeedback, saveBetaFeedback,
 } from "./beta-feedback.js";
 import { download } from "./lib.js";
-import { openPractice, practiceCopies, practiceRun, startPractice } from "./workspace-scope.js";
+import { betaAccount, openPractice, practiceCopies, practiceRun, startPractice } from "./workspace-scope.js";
 
 const icons = { literature: BookOpen, formulation: FlaskConical, chemistry: Atom };
+
+function feedbackStorage() {
+  const account = betaAccount();
+  if (!account) return localStorage;
+  const prefix = "beta-" + account.id + ":";
+  return { getItem: key => sessionStorage.getItem(prefix + key),
+    setItem: (key, value) => sessionStorage.setItem(prefix + key, value) };
+}
 
 function Feedback() {
   const [entries, setEntries] = useState([]);
@@ -19,7 +27,7 @@ function Feedback() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   useEffect(() => {
-    try { setEntries(readBetaFeedback(localStorage)); }
+    try { setEntries(readBetaFeedback(feedbackStorage())); }
     catch { setError("This browser could not read saved feedback."); }
   }, []);
   function save(event) {
@@ -27,7 +35,7 @@ function Feedback() {
     setError("");
     setNotice("");
     try {
-      setEntries(saveBetaFeedback(localStorage, { category, rating: rating ? Number(rating) : null, message }));
+      setEntries(saveBetaFeedback(feedbackStorage(), { category, rating: rating ? Number(rating) : null, message }));
       setCategory(""); setRating(""); setMessage("");
       setNotice("Feedback saved in this browser.");
     } catch (failure) { setError(failure.message); }
@@ -36,7 +44,7 @@ function Feedback() {
     setError("");
     setNotice("");
     try {
-      setEntries(removeBetaFeedback(localStorage, id));
+      setEntries(removeBetaFeedback(feedbackStorage(), id));
       setNotice("Feedback removed from this browser.");
     } catch { setError("This browser could not remove the feedback."); }
   }

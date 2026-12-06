@@ -1,16 +1,16 @@
 import { csvCell } from "../shared/csv.js";
-import { getWorkspaceToken, requireWorkspaceToken, workspaceStorage } from "./workspace-scope.js";
+import { betaAccount, getWorkspaceToken, workspaceHeaders, workspaceStorage } from "./workspace-scope.js";
 
 export function activeProjectKey() { return 'scrapetx-project:' + getWorkspaceToken(); }
 export function getActiveProjectId() { return workspaceStorage().getItem(activeProjectKey()) || ''; }
 export async function api(url, options = {}) {
-  const token = requireWorkspaceToken();
+  const scope = workspaceHeaders();
   const projectId = options.projectId === undefined ? getActiveProjectId() : options.projectId;
   const response = await fetch(url, {
     ...options,
     headers: {
       "Content-Type": "application/json",
-      "X-Workspace-Token": token,
+      ...scope,
       ...(projectId ? { "X-Research-Project": projectId } : {}),
       ...options.headers,
     },
@@ -21,8 +21,11 @@ export async function api(url, options = {}) {
   } catch {
     throw new Error("The server returned an incomplete response. Please retry.");
   }
-  if (!response.ok)
+  if (!response.ok) {
+    if (response.status === 401 && data.code === "BETA_SIGN_IN" && betaAccount())
+      window.dispatchEvent(new Event("beta-sign-in"));
     throw Object.assign(new Error(data.error || "Unable to complete this request."), {status:response.status,code:data.code,retryable:data.retryable === true});
+  }
   if (["PUT", "POST", "DELETE"].includes(options.method) && /^\/api\/records\/projects\//.test(url)) window.dispatchEvent(new Event("project-records-changed"));
   return data;
 }

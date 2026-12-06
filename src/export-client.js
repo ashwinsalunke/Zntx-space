@@ -1,4 +1,4 @@
-import { requireWorkspaceToken } from "./workspace-scope.js";
+import { workspaceHeaders } from "./workspace-scope.js";
 
 export async function exportFile(kind, payload, { signal } = {}) {
   if (!["document", "slides"].includes(kind))
@@ -7,7 +7,7 @@ export async function exportFile(kind, payload, { signal } = {}) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Workspace-Token": requireWorkspaceToken(),
+      ...workspaceHeaders(),
     },
     body: JSON.stringify(payload),
     signal,

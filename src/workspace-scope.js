@@ -4,6 +4,14 @@ const TOKEN = /^[a-f0-9]{64}$/;
 const PROJECT = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const DEMOS = new Set(["literature", "formulation", "chemistry"]);
 let requestPractice;
+let betaUser;
+
+export const betaAccount = () => betaUser;
+export function configureBetaAccount(account) {
+  betaUser = account;
+}
+
+const practiceKey = () => PRACTICE_KEY + (betaUser ? ":" + betaUser.id : "");
 
 export function randomWorkspaceToken() {
   return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, "0")).join("");
@@ -16,7 +24,7 @@ function validRun(run) {
 
 function practiceState() {
   let state;
-  try { state = JSON.parse(sessionStorage.getItem(PRACTICE_KEY)); } catch { /* Discard invalid metadata. */ }
+  try { state = JSON.parse(sessionStorage.getItem(practiceKey())); } catch { /* Discard invalid metadata. */ }
   return { active: state?.active || "", runs: Array.isArray(state?.runs) ? state.runs.filter(validRun) : [] };
 }
 
@@ -36,19 +44,19 @@ export function startPractice(demo) {
   if (!DEMOS.has(demo)) throw new Error("Choose a demonstration project.");
   const state = practiceState();
   const run = { demo, project: crypto.randomUUID(), workspace: randomWorkspaceToken(), createdAt: new Date().toISOString() };
-  sessionStorage.setItem(PRACTICE_KEY, JSON.stringify({ active: run.project, runs: [...state.runs, run] }));
+  sessionStorage.setItem(practiceKey(), JSON.stringify({ active: run.project, runs: [...state.runs, run] }));
   return run;
 }
 
 export function openPractice(project) {
   const state = practiceState();
   if (!state.runs.some(item => item.project === project)) throw new Error("This practice copy is unavailable.");
-  sessionStorage.setItem(PRACTICE_KEY, JSON.stringify({ ...state, active: project }));
+  sessionStorage.setItem(practiceKey(), JSON.stringify({ ...state, active: project }));
 }
 
 export function exitPractice() {
   const state = practiceState();
-  sessionStorage.setItem(PRACTICE_KEY, JSON.stringify({ ...state, active: "" }));
+  sessionStorage.setItem(practiceKey(), JSON.stringify({ ...state, active: "" }));
 }
 
 function practiceForPage() {
@@ -58,11 +66,11 @@ function practiceForPage() {
 }
 
 export function workspaceStorage() {
-  return practiceForPage() ? sessionStorage : localStorage;
+  return betaUser || practiceForPage() ? sessionStorage : localStorage;
 }
 
 export function getWorkspaceToken() {
-  return practiceForPage()?.workspace || localStorage.getItem(WORKSPACE_KEY) || "";
+  return practiceForPage()?.workspace || (betaUser ? "beta-" + betaUser.id : localStorage.getItem(WORKSPACE_KEY) || "");
 }
 
 export function requireWorkspaceToken() {
@@ -71,4 +79,20 @@ export function requireWorkspaceToken() {
   const token = randomWorkspaceToken();
   localStorage.setItem(WORKSPACE_KEY, token);
   return token;
+}
+
+export function workspaceHeaders() {
+  if (!betaUser) return { "X-Workspace-Token": requireWorkspaceToken() };
+  const run = practiceForPage();
+  return run ? { "X-Scrapetx-Practice": run.project } : {};
+}
+
+export function clearBetaBrowserState() {
+  if (!betaUser) return;
+  const owned = practiceState().runs;
+  const keys = ["beta-" + betaUser.id, ...owned.flatMap(run => [run.workspace, run.project])];
+  sessionStorage.removeItem(practiceKey());
+  for (const key of Object.keys(sessionStorage)) {
+    if (keys.some(part => key.includes(part))) sessionStorage.removeItem(key);
+  }
 }

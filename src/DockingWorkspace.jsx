@@ -1,4 +1,4 @@
-import { getWorkspaceToken } from "./workspace-scope.js";
+import { workspaceHeaders } from "./workspace-scope.js";
 import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolQuestions } from "./tool-examples.js";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -149,8 +149,7 @@ export default function DockingWorkspace() {
       `/api/docking/jobs/${encodeURIComponent(id)}/files/${encodeURIComponent(filename)}`,
       {
         headers: {
-          "X-Workspace-Token":
-            getWorkspaceToken() || "",
+          ...workspaceHeaders(),
         },
         signal,
       },

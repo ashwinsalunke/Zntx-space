@@ -1,4 +1,4 @@
-import { getWorkspaceToken } from "./workspace-scope.js";
+import { getWorkspaceToken, workspaceHeaders } from "./workspace-scope.js";
 import { useEffect, useState } from "react";
 import { api, download } from "./lib.js";
 
@@ -40,7 +40,7 @@ export async function labAsset(path, projectId, key, signal) {
   const response = await fetch(path, {
     signal,
     headers: {
-      "X-Workspace-Token": getWorkspaceToken() || "",
+      ...workspaceHeaders(),
       "X-Research-Project": projectId,
       ...(key && { "X-Lab-Token": key }),
     },

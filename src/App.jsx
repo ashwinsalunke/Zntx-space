@@ -103,7 +103,7 @@ import SearchRefinements, { SearchProcess } from "./SearchRefinements.jsx";
 import ResearchTable from "./ResearchTable.jsx";
 import SourceVerification, { PaperVerification } from "./SourceVerification.jsx";
 import { defaultResearchFilters, filterResearchPapers, normalizeResearchFilters } from "./research-filters.js";
-import { exitPractice, practiceRun } from "./workspace-scope.js";
+import { betaAccount, exitPractice, practiceRun } from "./workspace-scope.js";
 import "./beta-welcome.css";
 const PdfWorkspace = lazy(() => import("./PdfWorkspace.jsx"));
 const PharmaHub = lazy(() => import("./PharmaHub.jsx"));
@@ -123,6 +123,7 @@ const AutomationWorkspace = lazy(() => import("./AutomationWorkspace.jsx"));
 const ResearchWorkflow = lazy(() => import("./ResearchWorkflow.jsx"));
 const ScientificReport = lazy(() => import("./ScientificReport.jsx"));
 const BetaWelcome = lazy(() => import("./BetaWelcome.jsx"));
+const BetaAccountPage = lazy(() => import("./BetaAccess.jsx"));
 import { AppContext as Ctx, useApp } from "./app-context.js";
 export { useApp } from "./app-context.js";
 const navigation = [
@@ -431,6 +432,7 @@ export default function App() {
             </div>
             <div className="header-actions">
               <ProjectSelector />
+              {betaAccount() && <Link className="btn" to="/beta/account">Beta account</Link>}
               <button
                 className="text-btn public-data"
                 onClick={() => setStatus(true)}
@@ -468,6 +470,8 @@ export default function App() {
               />
               <Route path="/search" element={<ResearchPage />} />
               <Route path="/getting-started" element={<BetaWelcome />} />
+              <Route path="/beta/account" element={<BetaAccountPage key="account" />} />
+              <Route path="/beta/admin" element={<BetaAccountPage key="admin" />} />
               <Route path="/pharma" element={<PharmaHub />} />
               <Route path="/docking" element={<DockingWorkspace />} />
               <Route path="/verification" element={<SourceVerification />} />
@@ -575,7 +579,7 @@ export default function App() {
                 <Info size={16} />
                 <span>
                   Public research APIs, source excerpts, and optional AI
-                  synthesis. Configure your own AI provider in Integrations.
+                  synthesis. {betaAccount() ? "The coordinator configures external AI for the beta." : "Configure your own AI provider in Integrations."}
                   Verify generated claims against the original papers.
                 </span>
               </div>
@@ -599,14 +603,13 @@ export default function App() {
               <div className="status-row">
                 <span>Access</span>
                 <b>
-                  <Check size={14} /> Direct · No account required
+                  <Check size={14} /> {betaAccount() ? "Invite-only beta account" : "Direct · No account required"}
                 </b>
               </div>
               <div className="status-row">
                 <span>Saved papers & drafts</span>
                 <b>
-                  {workspaceConfig?.storage || "Workspace storage"} · Browser
-                  workspace
+                  {workspaceConfig?.storage || "Workspace storage"} · {betaAccount() ? "Account workspace" : "Browser workspace"}
                 </b>
               </div>
               <div className="status-row">
@@ -620,7 +623,7 @@ export default function App() {
               <p className="muted small">
                 Public source searches are keyless. Optional AI uses your
                 configured provider and may incur charges. Export a workspace
-                backup before clearing browser storage.
+                backup {betaAccount() ? "before requesting deletion." : "before clearing browser storage."}
               </p>
               <Button primary onClick={() => setStatus(false)}>
                 Back to research

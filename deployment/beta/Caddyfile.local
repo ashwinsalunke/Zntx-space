@@ -1,0 +1,12 @@
+{
+	admin off
+	http_port 8080
+	https_port 8443
+	auto_https disable_redirects
+	skip_install_trust
+}
+
+localhost {
+	tls internal
+	import /etc/scrapetx/gateway.caddy
+}
