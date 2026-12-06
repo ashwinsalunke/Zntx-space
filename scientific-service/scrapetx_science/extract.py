@@ -20,6 +20,11 @@ EXTENSIONS = {
     ".xml": "jats", ".jats": "jats", ".pdf": "pdf", ".csv": "csv", ".tsv": "csv",
     ".png": "image", ".jpg": "image", ".jpeg": "image",
 }
+XLINK_HREF = "{http://www.w3.org/1999/xlink}href"
+CREATIVE_COMMONS = re.compile(
+    r"https?://creativecommons\.org/(?:licenses/[a-z-]+/\d+\.\d+|publicdomain/(?:zero|mark)/1\.0)/?\Z",
+    re.IGNORECASE,
+)
 CAPTION = re.compile(r"^(?:fig(?:ure)?\.?)\s+([\d]+[a-z]?)\b[\s:.\-–]*(.*)$", re.I)
 HEADING = re.compile(
     r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:abstract|introduction|background|"
@@ -157,6 +162,25 @@ def text_of(node):
     return clean("".join(node.itertext())) if node is not None else ""
 
 
+def jats_license(meta):
+    links = set()
+    for license_element in meta.findall("./permissions/license"):
+        stated = clean(license_element.get(XLINK_HREF) or license_element.get("href"), 400)
+        if stated:
+            candidates = [stated]
+        else:
+            candidates = [clean(element.get(XLINK_HREF) or element.get("href"), 400)
+                          for element in license_element.iter("ext-link")]
+            candidates = [link for link in candidates if CREATIVE_COMMONS.fullmatch(link)]
+        for link in candidates:
+            if CREATIVE_COMMONS.fullmatch(link):
+                link = "https://" + link.split("://", 1)[1].lower().rstrip("/") + "/"
+            if re.fullmatch(r"https?://\S+", link, re.IGNORECASE):
+                links.add(link)
+    # Conflicting license declarations require a human rights check.
+    return next(iter(links)) if len(links) == 1 else ""
+
+
 def jats_document(file, all_files, extraction):
     try:
         article = ElementTree.fromstring(file["raw"], forbid_entities=True, forbid_external=True)
@@ -179,9 +203,7 @@ def jats_document(file, all_files, extraction):
                 source["doi"] = identifier
             if scheme in {"pmc", "pmcid"} and re.fullmatch(r"(?:PMC)?\d{1,12}", identifier, re.I):
                 source["pmcid"] = "PMC" + re.sub("^PMC", "", identifier, flags=re.I)
-        license_element = meta.find("./permissions/license")
-        if license_element is not None:
-            source["licenseUrl"] = clean(license_element.get("{http://www.w3.org/1999/xlink}href"), 400)
+        source["licenseUrl"] = jats_license(meta)
         for n, abstract in enumerate(meta.findall("abstract"), 1):
             extraction.section("Abstract", text_of(abstract), location(file, section=f"Abstract {n}", anchor=clean(abstract.get("id"), 160)))
     body = article.find("body")
@@ -219,7 +241,7 @@ def jats_document(file, all_files, extraction):
         if not graphics:
             extraction.figure(label, caption, where)
         for graphic in graphics:
-            href = graphic.get("{http://www.w3.org/1999/xlink}href") or graphic.get("href") or ""
+            href = graphic.get(XLINK_HREF) or graphic.get("href") or ""
             # File matches are literal. Hrefs are never followed or resolved on disk.
             supplied = named_images.get(href)
             if supplied:

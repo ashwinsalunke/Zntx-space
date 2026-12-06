@@ -47,6 +47,21 @@ def pdf_fixture():
 
 
 class ScientificExtractionTest(unittest.TestCase):
+    def test_jats_license_links_and_conflicting_declarations(self):
+        cc_by = '<license><license-p><ext-link xlink:href="http://creativecommons.org/licenses/by/4.0/"/></license-p></license>'
+        other = '<license xlink:href="https://creativecommons.org/licenses/by-nc/4.0/"/>'
+        for permissions, expected in (
+            (cc_by, "https://creativecommons.org/licenses/by/4.0/"),
+            (cc_by + other, ""),
+            ('<license><ext-link xlink:href="https://example.org/terms"/></license>', ""),
+        ):
+            with self.subTest(permissions=permissions):
+                article = f'<article xmlns:xlink="http://www.w3.org/1999/xlink"><front><article-meta>' \
+                          f'<permissions>{permissions}</permissions></article-meta></front>' \
+                          '<body><p>A calibration fixture.</p></body></article>'
+                result = extract_bundle({"files": [file("license.xml", article.encode())]})
+                self.assertEqual(result["source"]["licenseUrl"], expected)
+
     def test_jats_preference_and_supplement_provenance(self):
         bundle = {
             "files": [
