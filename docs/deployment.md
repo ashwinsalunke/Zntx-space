@@ -36,6 +36,8 @@ MCP and the legacy Zotero endpoint are owner-only. Do not put personal credentia
 
 Run Docker Compose with the environment and persistent volume described in the Python backend guide. The public entry point serves React and `/api`. Express and the scientific processor communicate on the private Compose network. Configure `APP_ORIGIN` to the public HTTPS origin and select a trusted proxy address if it sets forwarding headers. [Compose setup](python-backend.md#docker)
 
+Use the [Phase 7.5 validation report](product-validation-beta.md) for the tested local beta setup, restoration checks and release acceptance criteria.
+
 This repository includes the deployment artifact, but no public web hosting was provisioned. A running local server is reachable only from this Mac until you deploy it.
 
 Public endpoints have basic in-process request and concurrency limits. A multi-instance public deployment needs a shared rate limiter and monitoring appropriate to its traffic, especially before enabling a paid AI key for visitors. Source databases enforce their own usage policies and quotas.
