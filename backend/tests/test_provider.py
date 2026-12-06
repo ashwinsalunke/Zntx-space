@@ -1,4 +1,5 @@
 import json
+import time
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from backend.app.ai import AIConfig, usage_estimate
 from backend.app.config import Settings
+from backend.app.europe_pmc import EuropePMC, EuropeRequest
 from backend.app.main import create_app
 
 KEY = "s" * 48
@@ -108,6 +110,21 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual([attempt["backoffMs"] for attempt in attempts[:2]], [350, 700])
             self.assertEqual({host for host, _path in seen}, {"www.ebi.ac.uk"})
 
+    def test_europe_pmc_full_text_has_a_longer_read_budget(self):
+        timeouts = []
+
+        def fake(request):
+            timeouts.append(request.extensions["timeout"]["read"])
+            if request.url.path.endswith("fullTextXML"):
+                return httpx.Response(200, text="<article/>")
+            return httpx.Response(200, json={"resultList": {"result": []}})
+
+        with TestClient(create_app(environment(), service_transport=httpx.MockTransport(fake))) as client:
+            for filters in ({"query": "optical calibration"}, {"pmcid": "PMC123"}):
+                response = client.post("/internal/v1/europe-pmc", headers=AUTH, json=filters)
+                self.assertEqual(response.status_code, 200)
+        self.assertEqual(timeouts, [4.8, 22.0])
+
     def test_europe_pmc_returns_rights_and_quota_errors_without_retrying(self):
         responses = [httpx.Response(404), httpx.Response(429, headers={"Retry-After": "60"})]
 
@@ -172,3 +189,44 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(warm["receipts"], [])
                 client.post("/internal/v1/rank", headers=AUTH, json={**data, "project": "c" * 64})
                 self.assertEqual(len(batches), 2)
+
+
+class PublicLiteratureCacheTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cache_preserves_provenance_and_is_scoped(self):
+        calls = []
+
+        def fake(request):
+            calls.append(request.url.params["query"])
+            self.assertEqual(request.url.params["pageSize"], "12")
+            return httpx.Response(200, json={"resultList": {"result": []}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            europe = EuropePMC(client)
+            query = EuropeRequest(query="optical calibration")
+            scope = ("workspace-A", "project-A", "")
+            first = json.loads((await europe.retrieve(query, cache_scope=scope)).body)
+            repeat = json.loads((await europe.retrieve(query, cache_scope=scope)).body)
+            self.assertEqual(repeat["retrieval"], {**first["retrieval"], "cache": "hit", "attempts": []})
+            self.assertEqual(repeat["data"], first["data"])
+            self.assertEqual(len(calls), 1)
+            for other in (("workspace-B", "project-A", ""), ("workspace-A", "project-B", "")):
+                result = json.loads((await europe.retrieve(query, cache_scope=other)).body)
+                self.assertEqual(result["retrieval"]["cache"], "miss")
+            key = (scope, query.query)
+            europe.search_cache[key] = (time.monotonic() - 1, europe.search_cache[key][1])
+            self.assertEqual(json.loads((await europe.retrieve(query, cache_scope=scope)).body)["retrieval"]["cache"], "miss")
+            self.assertEqual(len(calls), 4)
+
+    async def test_invalid_successful_response_is_not_cached(self):
+        calls = []
+
+        def fake(request):
+            calls.append(request.url.path)
+            return httpx.Response(200, json={"resultList": {"result": None}})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(fake)) as client:
+            europe = EuropePMC(client)
+            for _ in range(2):
+                await europe.retrieve(EuropeRequest(query="optical calibration"), cache_scope=("workspace-A", "project-A", ""))
+            self.assertEqual(len(calls), 2)
+            self.assertFalse(europe.search_cache)

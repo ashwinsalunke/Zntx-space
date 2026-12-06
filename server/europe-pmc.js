@@ -32,20 +32,22 @@ async function bytesFrom(response, maximum) {
 }
 
 export function createEuropePmcTransport({
-  fetchImpl = globalThis.fetch, totalMs = 15_000, maximum = 8_000_000,
+  fetchImpl = globalThis.fetch, totalMs = 15_000, fullTextMs = 42_000, maximum = 8_000_000,
   baseDelayMs = 350, maxDelayMs = 2200, wait = delay, now = Date.now, bridge = null,
 } = {}) {
   return async function retrieve(url, { xml = false } = {}) {
     const parsed = new URL(url);
     if (parsed.origin !== ORIGIN || !parsed.pathname.startsWith("/europepmc/webservices/rest/"))
       throw new Error("Invalid Europe PMC URL.");
+    const budget = xml ? fullTextMs : totalMs;
+    const attemptBudget = xml ? 22_000 : Math.ceil(budget * 0.32);
     if (bridge) {
       const pmcid = parsed.pathname.match(/^\/europepmc\/webservices\/rest\/(PMC\d{1,12})\/fullTextXML$/)?.[1];
       const query = parsed.pathname === "/europepmc/webservices/rest/search" ? parsed.searchParams.get("query") : null;
       if (!(xml ? pmcid : query)) throw Error("Invalid Europe PMC operation.");
       let response, result;
       try {
-        response = await bridge("europe-pmc", xml ? { pmcid } : { query }, AbortSignal.timeout(totalMs + 2500));
+        response = await bridge("europe-pmc", xml ? { pmcid } : { query }, AbortSignal.timeout(budget + 2500));
         result = await response.json();
       } catch (error) {
         const timeout = error.name === "TimeoutError" || error.name === "AbortError";
@@ -58,13 +60,13 @@ export function createEuropePmcTransport({
       return { data: xml ? Buffer.from(result.data, "base64") : result.data, retrieval: result.retrieval };
     }
     const started = now();
-    const overall = AbortSignal.timeout(totalMs);
+    const overall = AbortSignal.timeout(budget);
     const attempts = [];
     for (let index = 0; index < 3; index++) {
       const began = now();
-      const remaining = totalMs - (began - started);
+      const remaining = budget - (began - started);
       if (remaining < 1 || overall.aborted) break;
-      const signal = AbortSignal.any([overall, AbortSignal.timeout(Math.max(1, Math.min(remaining, Math.ceil(totalMs * 0.32))))]);
+      const signal = AbortSignal.any([overall, AbortSignal.timeout(Math.max(1, Math.min(remaining, attemptBudget)))]);
       let status = null, code, retryable, hint = null;
       let bytes;
       try {
@@ -100,7 +102,7 @@ export function createEuropePmcTransport({
       if (xml && [403, 404].includes(status))
         throw failure("Europe PMC has no open-access XML for this record.", "FULLTEXT_NOT_AVAILABLE", 404, attempts);
       const backoff = Math.max(baseDelayMs * 2 ** index, hint || 0);
-      if (retryable && index < 2 && backoff <= maxDelayMs && now() - started + backoff < totalMs && !overall.aborted) {
+      if (retryable && index < 2 && backoff <= maxDelayMs && now() - started + backoff < budget && !overall.aborted) {
         item.backoffMs = backoff;
         try { await wait(backoff, undefined, { signal: overall }); continue; }
         catch { code = "PROVIDER_TIMEOUT"; }

@@ -97,7 +97,7 @@ function Usage({ plan, state, search, usage, approval }) {
       <dl className="science-evidence-meta">
         <div><dt>Tool executions</dt><dd>{usage.toolCalls}</dd></div><div><dt>Checkpoint reuses</dt><dd>{usage.reusedSteps}</dd></div>
         <div><dt>Provider attempts</dt><dd>{usage.publicRequests} literature · {usage.embeddingRequests} embedding · {usage.generationRequests} AI</dd></div>
-        <div><dt>Cache hits</dt><dd>{usage.cacheHits}</dd></div><div><dt>Failures or limits</dt><dd>{usage.errors}</dd></div>
+        <div><dt>Cache hits</dt><dd>{usage.publicCacheHits ?? 0} literature · {usage.cacheHits} embeddings</dd></div><div><dt>Failures or limits</dt><dd>{usage.errors}</dd></div>
         <div><dt>Retries</dt><dd>{usage.retriedTools} tool · {usage.providerRetries} provider</dd></div>
         <div><dt>Reported tokens</dt><dd>{usage.inputTokens ?? missingTokens} in · {usage.outputTokens ?? missingTokens} out</dd></div>
         {usage.inputTokenEstimate > 0 && <div><dt>Estimated input tokens</dt><dd>{usage.inputTokenEstimate}</dd></div>}
@@ -109,7 +109,8 @@ function Usage({ plan, state, search, usage, approval }) {
     </section>}
     {search?.length > 0 && <section className="science-card session-stack"><h2>Public search activity</h2>
       {search.map(entry => <div className="session-line" key={entry.query}>
-        <div><strong>{entry.query}</strong><p className="science-hint">{entry.source} · {entry.status} · {entry.indexedRecords} records · {entry.attempts.length} attempts</p></div>
+        <div><strong>{entry.query}</strong><p className="science-hint">{entry.source} · {entry.status} · {entry.indexedRecords} records
+          {entry.cached ? " · Cached result" : " · " + entry.attempts.length + " attempts"}</p></div>
       </div>)}
     </section>}
   </div>;

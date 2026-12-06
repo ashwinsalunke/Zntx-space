@@ -67,29 +67,29 @@ def record_from_index(item, query):
                          })
 
 
-async def public_search(europe, queries):
+async def public_search(europe, queries, scope):
     rows, activity, seen = [], [], set()
     for entry in queries:
         query = entry["query"]
-        response = await europe.retrieve(EuropeRequest(query=query))
+        response = await europe.retrieve(EuropeRequest(query=query), cache_scope=scope)
         content = json.loads(response.body)
         source = content.get("retrieval") or content
         attempts = source.get("attempts") or []
         metadata = content.get("data") or {}
         results = metadata.get("resultList") if isinstance(metadata, dict) else None
-        records = results.get("result", []) if isinstance(results, dict) else []
-        if not isinstance(records, list):
-            records = []
+        records = results.get("result") if isinstance(results, dict) else None
+        valid = response.status_code == 200 and isinstance(records, list)
         start = len(rows)
-        for raw in records[:12]:
+        for raw in records[:12] if valid else []:
             row = record_from_index(raw, query)
             if not row or seen.intersection(row["identifiers"]) or len(rows) >= 12:
                 continue
             seen.update(row["identifiers"])
             rows.append(row)
-        activity.append({"source": "Europe PMC", "query": query, "status": "complete" if response.status_code == 200 and isinstance(results, dict)
-                         else "unavailable", "code": content.get("code") or (None if isinstance(results, dict) else "INDEX_UNAVAILABLE"),
-                         "indexedRecords": len(rows) - start, "retrievedAt": source.get("fetchedAt"), "attempts": attempts[:3]})
+        activity.append({"source": "Europe PMC", "query": query, "status": "complete" if valid else "unavailable",
+                         "code": content.get("code") or (None if valid else "INDEX_UNAVAILABLE"),
+                         "indexedRecords": len(rows) - start, "retrievedAt": source.get("fetchedAt"), "attempts": attempts[:3],
+                         "cached": source.get("cache") == "hit"})
     return rows, activity
 
 

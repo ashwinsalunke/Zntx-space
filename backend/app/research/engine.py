@@ -50,6 +50,7 @@ def usage_summary(state):
             "publicRequests": actual_search, "providerRetries": sum(max(0, len(row["attempts"]) - 1) for row in searches),
             "modelRequests": len(metadata), "embeddingRequests": sum(row["kind"] == "embedding" for row in metadata),
             "generationRequests": sum(row["kind"] != "embedding" for row in metadata), "cacheHits": state["cacheHits"],
+            "publicCacheHits": sum(row.get("cached", False) for row in searches),
             "inputTokens": sum(item.get("inputTokens") or 0 for item in metadata) if any(item.get("inputTokens") is not None for item in metadata) else None,
             "outputTokens": sum(item.get("outputTokens") or 0 for item in metadata) if any(item.get("outputTokens") is not None for item in metadata) else None,
             "inputTokenEstimate": sum(item.get("inputTokenEstimate") or 0 for item in metadata),
@@ -204,7 +205,8 @@ class ResearchEngine:
         if key == "documents":
             add_rows(state, source.document_evidence(question))
         elif key == "literature":
-            rows, activity = await public_search(self.europe, plan["publicQueries"])
+            scope = (source.owner, source.project, job["scope_actor"])
+            rows, activity = await public_search(self.europe, plan["publicQueries"], scope)
             add_rows(state, rows)
             state["search"] = activity
             if any(entry["status"] != "complete" for entry in activity):

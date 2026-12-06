@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
 import express from "express";
+import { createEuropePmcTransport, EUROPE_PMC_REST } from "../server/europe-pmc.js";
 import {
   createDiscoveryRouter,
   mergeAndRank,
@@ -14,6 +16,21 @@ const json = (data, status = 200) =>
   });
 const crossref = (items = [], total = items.length) =>
   json({ message: { items, "total-results": total } });
+
+test("article download can complete beyond the metadata deadline", async () => {
+  const retrieve = createEuropePmcTransport({
+    totalMs: 60,
+    fullTextMs: 850,
+    fetchImpl: async (_url, { signal }) => {
+      await delay(75, undefined, { signal });
+      return new Response("<article/>", { status: 200 });
+    },
+  });
+  await assert.rejects(retrieve(EUROPE_PMC_REST + "/search?query=calibration"), { code: "PROVIDER_TIMEOUT" });
+  const loaded = await retrieve(EUROPE_PMC_REST + "/PMC123/fullTextXML", { xml: true });
+  assert.equal(loaded.data.toString(), "<article/>");
+  assert.equal(loaded.retrieval.attempts.length, 1);
+});
 const europe = (items = [], total = items.length) =>
   json({ resultList: { result: items }, hitCount: total });
 const ARTICLE = `<?xml version="1.0"?><!DOCTYPE article SYSTEM "https://example.invalid/never-load.dtd"><article><front><journal-meta><journal-title>Example Journal</journal-title></journal-meta><article-meta><article-id pub-id-type="pmc">12345</article-id><article-id pub-id-type="doi">10.1234/example</article-id><title-group><article-title>A <italic>drug</italic> trial</article-title></title-group><permissions><copyright-statement>© Researchers</copyright-statement><license license-type="open-access" xlink:href="https://creativecommons.org/licenses/by/4.0/"><license-p>Licensed under CC BY 4.0.</license-p></license></permissions><abstract><p>Original abstract &#x3B1; &amp; results.</p></abstract></article-meta></front><body><sec id="methods"><title>Methods</title><p>We studied 20 participants.</p><sec id="analysis"><title>Analysis</title><p>Nested analysis details.</p></sec><p>A further observation.</p></sec><sec id="results"><title>Results</title><p>Reported association.</p></sec></body><back><ref-list><ref><mixed-citation>Unrelated reference text.</mixed-citation></ref></ref-list></back></article>`;

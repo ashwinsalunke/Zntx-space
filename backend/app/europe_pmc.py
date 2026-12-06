@@ -4,6 +4,7 @@ import json
 import math
 import re
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 
@@ -47,35 +48,56 @@ def failure(status, code, message, attempts, retry=False, hint=None):
 
 
 class EuropePMC:
-    def __init__(self, client, seconds=15, maximum=8_000_000, delay=.35):
+    def __init__(self, client, seconds=15, maximum=8_000_000, delay=.35, full_text_seconds=42):
         self.client = client
         self.seconds = seconds
+        self.full_text_seconds = full_text_seconds
         self.maximum = maximum
         self.delay = delay
         self.slots = asyncio.Semaphore(8)
+        self.search_cache = OrderedDict()
 
-    async def retrieve(self, data):
+    async def retrieve(self, data, *, cache_scope=None):
+        key = (cache_scope, data.query) if cache_scope and data.query and not data.pmcid else None
+        entry = self.search_cache.pop(key, None) if key else None
+        if entry and entry[0] > time.monotonic():
+            self.search_cache[key] = entry
+            result = json.loads(entry[1])
+            result["retrieval"].update(cache="hit", attempts=[])
+            return JSONResponse(result)
         if self.slots.locked():
             return failure(503, "PROVIDER_UNAVAILABLE", "Europe PMC is busy. Please retry shortly.", [], True)
         async with self.slots:
-            return await self.attempt(data)
+            response = await self.attempt(data, page_size=12 if key else 40)
+        if key and response.status_code == 200 and len(response.body) <= 256 * 1024:
+            result = json.loads(response.body).get("data")
+            items = result.get("resultList") if isinstance(result, dict) else None
+            if isinstance(items, dict) and isinstance(items.get("result"), list):
+                self.search_cache[key] = (time.monotonic() + 120, response.body)
+                if len(self.search_cache) > 16:
+                    self.search_cache.popitem(last=False)
+        return response
 
-    async def attempt(self, data):
+    async def attempt(self, data, *, page_size):
         is_xml = bool(data.pmcid)
+        total = self.full_text_seconds if is_xml else self.seconds
+        # Full text can take substantially longer to deliver than a metadata page.
+        per_attempt = min(22, total) if is_xml else math.ceil(total * 320) / 1000
         path = "/" + data.pmcid + "/fullTextXML" if is_xml else "/search"
-        params = None if is_xml else {"query": data.query, "format": "json", "resultType": "core", "pageSize": 40}
+        params = None if is_xml else {"query": data.query, "format": "json", "resultType": "core", "pageSize": page_size}
         headers = {"Accept": "application/xml" if is_xml else "application/json", "User-Agent": "scrapeTx/0.3 (public literature search)"}
         started = time.monotonic()
         attempts = []
         for index in range(3):
             now = time.monotonic()
-            remaining = self.seconds - (now - started)
+            remaining = total - (now - started)
             if remaining <= 0:
                 break
             status, code, hint, retry = None, None, None, False
             try:
-                async with asyncio.timeout(min(remaining, math.ceil(self.seconds * 320) / 1000)):
-                    async with self.client.stream("GET", ROOT + path, params=params, headers=headers, follow_redirects=False) as response:
+                async with asyncio.timeout(min(remaining, per_attempt)):
+                    async with self.client.stream("GET", ROOT + path, params=params, headers=headers, follow_redirects=False,
+                                                  timeout=httpx.Timeout(per_attempt, connect=min(4, per_attempt), pool=min(3, per_attempt))) as response:
                         status = response.status_code
                         if response.is_success:
                             body = await self.read(response)
@@ -102,7 +124,7 @@ class EuropePMC:
             if is_xml and status in {403, 404}:
                 return failure(404, "FULLTEXT_NOT_AVAILABLE", "Europe PMC has no open-access XML for this record.", attempts)
             backoff = max(self.delay * (2 ** index), (hint or 0) / 1000)
-            if retry and index < 2 and backoff <= 2.2 and time.monotonic() - started + backoff < self.seconds:
+            if retry and index < 2 and backoff <= 2.2 and time.monotonic() - started + backoff < total:
                 observation["backoffMs"] = round(backoff * 1000)
                 await asyncio.sleep(backoff)
                 continue

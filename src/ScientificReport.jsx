@@ -60,7 +60,7 @@ function SourceForm({ pmcid, projectId, ready, onCreated }) {
         </label>
       </> : <label className="field-label">PMC identifier
         <input value={identifier} maxLength={16} placeholder="PMC7110002" onChange={event => setIdentifier(event.target.value)} />
-        <small className="science-hint">Retrieves open-access article XML from Europe PMC.</small>
+        <small className="science-hint">Retrieves open-access article XML from Europe PMC. If it is unavailable, choose Files to upload an authorized XML or PDF.</small>
       </label>}
       {error && <p className="science-error" role="alert">{error}</p>}
       <button className="btn primary" disabled={!ready || busy || (source === "pmc" ? !/^PMC\d{1,12}$/i.test(identifier.trim()) : !files.length || !authorized)}>
