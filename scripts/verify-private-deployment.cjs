@@ -77,7 +77,20 @@ async function verify() {
     assert.equal((await call(first, "/api/config")).status(), 401);
     assert.equal((await call(first, "/api/discovery/search?q=practice")).status(), 401);
     assert.equal((await call(first, "/internal/v1/europe-pmc", "POST", { query: "test" })).status(), 404);
-    assert.equal((await call(first, "/readyz")).status(), 200);
+    const readiness = await call(first, "/readyz");
+    assert.equal(readiness.status(), 200);
+    if (release) {
+      const headers = readiness.headers();
+      assert.match(headers["strict-transport-security"], /max-age=/);
+      assert.equal(headers["x-content-type-options"], "nosniff");
+      assert.equal(headers["cross-origin-opener-policy"], "same-origin");
+      assert.match(headers["permissions-policy"], /payment=\(\)/);
+      const preflight = await call(first, "/api/beta/verify", "OPTIONS", undefined, {
+        Origin: "https://another.example.test", "Access-Control-Request-Method": "POST",
+      });
+      assert.equal(preflight.status(), 403);
+      assert.equal(preflight.headers()["access-control-allow-origin"], undefined);
+    }
     const existing = process.env.RETURNING_BETA_OPERATOR === "1";
     await signIn(ap, coordinator, existing ? "sign-in" : "invitation", existing);
     const auth = (await admin.cookies()).find(cookie => cookie.name === "__Host-scrapetx-beta");
@@ -100,6 +113,9 @@ async function verify() {
       const outsider = await context();
       assert.equal((await call(outsider, "/api/beta/verify", "POST", { email: alice, code: firstCode })).status(), 401);
       assert.equal((await call(outsider, "/internal/v1/beta/operations")).status(), 404);
+      const unenrolled = { email: "no-invite-" + randomUUID().slice(0, 8) + "@example.test" };
+      for (let i = 0; i < 3; i++) assert.equal((await call(outsider, "/api/beta/code", "POST", unenrolled)).status(), 200);
+      assert.equal((await call(outsider, "/api/beta/code", "POST", unenrolled)).status(), 429);
       const email = "expire-" + randomUUID().slice(0, 8) + "@example.test";
       assert.equal((await call(admin, "/api/beta/admin/invitations", "POST", { email })).status(), 200);
       const code = await codeFor(email, "invitation", new Set());
@@ -115,6 +131,11 @@ async function verify() {
     assert.equal((await call(admin, projectPath)).status(), 404);
     assert.equal((await call(second, projectPath, "PUT", { type: "research-project", title: otherRecord })).status(), 200);
     assert.equal((await (await call(first, projectPath)).json()).title, ownRecord);
+    if (release) {
+      const oversized = await call(first, projectPath, "PUT", Buffer.alloc(13 * 1024 * 1024), {"Content-Type": "application/octet-stream"});
+      assert.equal(oversized.status(), 413);
+      console.log("PASS: HTTPS headers, foreign preflights, code throttling and request-size limits.");
+    }
     if (process.env.BETA_PROFILE === "1") {
       for (const concurrency of [1, 4]) {
         const elapsed = [];

@@ -5,6 +5,10 @@ umask 077
 edge_image=${1:?Pass the built private beta edge image}
 pebble_image=${2:?Pass the local Pebble fixture image}
 tools_image=${3:?Pass a local Linux image with curl and openssl}
+if ! docker run --rm --network none "$tools_image" sh -ec 'command -v curl >/dev/null; command -v openssl >/dev/null'; then
+  echo "The fixture tools image must provide curl and openssl, and Docker must be available." >&2
+  exit 1
+fi
 
 mkdir -p .tools
 fixture=$(mktemp -d "$PWD/.tools/beta-acme.XXXXXXXX")
@@ -77,25 +81,33 @@ if ! docker run --rm --network "$network" -v "$fixture:/fixture" "$tools_image" 
   done
   test -s /fixture/issue-ca.pem
   serial() {
-    openssl s_client -connect beta.example.test:8443 -servername beta.example.test -verify_hostname beta.example.test +      -verify_return_error -CAfile /fixture/issue-ca.pem -showcerts </dev/null 2>/dev/null | openssl x509 -noout -serial 2>/dev/null
+    timeout 5 openssl s_client -connect beta.example.test:8443 -servername beta.example.test \
+      -verify_hostname beta.example.test -verify_return_error -CAfile /fixture/issue-ca.pem \
+      -showcerts </dev/null 2>/dev/null | openssl x509 -noout -serial 2>/dev/null
   }
   for index in $(seq 1 90); do
     issued=$(serial) || issued=
     if test -n "$issued"; then break; fi
     sleep 1
   done
-  test -n "$issued"
-  curl --fail --silent --max-time 3 --cacert /fixture/issue-ca.pem https://beta.example.test:8443/ | grep -q "ACME rehearsal"
+  if test -z "$issued"; then
+    echo "Could not verify the issued certificate." >&2
+    curl --fail --show-error --silent --max-time 3 --cacert /fixture/issue-ca.pem https://beta.example.test:8443/ >&2
+    exit 1
+  fi
+  echo "Observed the first trusted certificate serial."
+  curl --fail --show-error --silent --max-time 3 --cacert /fixture/issue-ca.pem https://beta.example.test:8443/ | grep -q "ACME rehearsal"
   test "$(curl --silent --max-time 3 --output /dev/null --write-out "%{http_code}" http://beta.example.test:8080/)" = 308
   for index in $(seq 1 75); do
     renewed=$(serial) || renewed=
     if test -n "$renewed" && test "$renewed" != "$issued"; then
-      curl --fail --silent --max-time 3 --cacert /fixture/issue-ca.pem https://beta.example.test:8443/ | grep -q "ACME rehearsal"
+      curl --fail --show-error --silent --max-time 3 --cacert /fixture/issue-ca.pem https://beta.example.test:8443/ | grep -q "ACME rehearsal"
       echo "PASS: Caddy issued a trusted certificate and automatically renewed to a different serial."
       exit 0
     fi
     sleep 1
   done
+  echo "Did not observe a new trusted certificate serial." >&2
   exit 1
 '; then
   docker logs "$pebble" 2>&1 | tail -n 15

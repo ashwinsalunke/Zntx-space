@@ -236,6 +236,29 @@ class PrivateBeta(unittest.TestCase):
         self.assertNotIn(ADMIN, result.text)
         self.assertNotIn(OWNER, result.text)
 
+    def test_capacity_retry_stops_at_the_request_budget(self):
+        self.sign_in()
+        self.assertEqual(self.client.put("/api/beta/admin/limits", json={"geminiDaily": 2}).status_code, 200)
+        self.client.get("/api/config")
+        owner = self.client.portal.call(self.fixture.app.state.beta.store.scopes, OWNER)[0]["owner"]
+        headers = {"Authorization": "Bearer " + INTERNAL, "X-Scrapetx-Workspace-Hash": owner}
+        packet = {"operation": "capacity", "payload": {
+            "systemInstruction": {"parts": [{"text": "Summarize a public fixture."}]},
+            "contents": [{"role": "user", "parts": [{"text": "Synthetic public source."}]}],
+            "generationConfig": {"candidateCount": 1, "maxOutputTokens": 1024},
+        }}
+        self.fixture.gemini_statuses = [503]
+        result = self.client.post("/internal/v1/ai", json=packet, headers=headers)
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.headers["X-Scrapetx-Attempts"], "2")
+        blocked = self.client.post("/internal/v1/ai", json=packet, headers=headers)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(self.fixture.gen_calls, 2)
+        counts = self.client.get("/api/beta/usage").json()
+        self.assertEqual(counts["counts"]["geminiDaily"], 2)
+        self.assertGreater(counts["counts"]["geminiTokensDaily"], 1360)
+        self.assertEqual(counts["gemini"]["tokenReceipts"], 1)
+
     def test_upload_docking_research_and_model_enforcement_at_ingress_and_provider(self):
         self.sign_in()
         self.assertEqual(self.client.put("/api/beta/admin/limits", json={

@@ -42,6 +42,8 @@ Phase 4 builds on FastAPI as the primary backend and Express as the private comp
 
 The invite-only Compose profile adds verified researcher accounts, administrator controls and usage limits. [Private beta deployment, research evaluation and rollback](docs/private-beta-deployment.md)
 
+The [production beta release gate](docs/production-readiness.md) records deployment checks, container advisories, and recovery procedures.
+
 ## Research tools
 
 The home search offers 13 source shortcuts in a horizontal rail, with Show all to expand it. The tool selector opens Deep Research, a systematic screening project, an evidence report, or biomedical search. Recently saved sources link back to their originals. Recent search queries can be permanently deleted individually (including duplicate history entries), or cleared together, without deleting saved sources.
