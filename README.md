@@ -40,6 +40,8 @@ Phase 4 builds on FastAPI as the primary backend and Express as the private comp
 
 **Getting started** includes three practice projects that run through the existing scientific tools, plus an orientation guide and optional local feedback. [Controlled beta setup and researcher tasks](docs/private-beta-preparation.md)
 
+The invite-only Compose profile adds verified researcher accounts, administrator controls and usage limits. [Private beta deployment, research evaluation and rollback](docs/private-beta-deployment.md)
+
 ## Research tools
 
 The home search offers 13 source shortcuts in a horizontal rail, with Show all to expand it. The tool selector opens Deep Research, a systematic screening project, an evidence report, or biomedical search. Recently saved sources link back to their originals. Recent search queries can be permanently deleted individually (including duplicate history entries), or cleared together, without deleting saved sources.
