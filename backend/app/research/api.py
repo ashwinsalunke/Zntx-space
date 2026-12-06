@@ -89,7 +89,7 @@ class ResearchAPI:
         self.engine = ResearchEngine(science, statistics, lab.store, ranker, self.router, europe)
         self.store = ResearchStore(settings, client)
         self.runner = JobRunner(settings, self.store, self.engine.run, native=True, kind="research-session",
-                                checkpointed=True, concurrency=1)
+                                checkpointed=True, concurrency=1, beta=science.beta)
         self.age_task = None
         self.exports = asyncio.Semaphore(2)
 

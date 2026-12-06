@@ -24,13 +24,14 @@ TIMEOUT_ERROR = "Docking exceeded its time limit. Use a smaller ligand or search
 class Docking:
     """Own the queue and terminal state while the existing Vina adapter runs privately."""
 
-    def __init__(self, settings, private, deadline=120):
+    def __init__(self, settings, private, deadline=120, *, beta=None):
         self.root = settings.root / ".data" / "docking"
         self.db = self.root / "jobs.sqlite"
         self.private = private
         self.origin = settings.legacy_origin
         self.token = settings.token
         self.deadline = deadline
+        self.beta = beta
         self.active = None
         self.task = None
         self.loop = None
@@ -82,6 +83,13 @@ class Docking:
                     identity = job["id"]
                     if not RUN_ID.fullmatch(identity) or not (self.root / "runs" / identity / ".ready").is_file():
                         continue
+                    if self.beta:
+                        try:
+                            await self.beta.require_owner(owner)
+                        except APIError:
+                            await self.save(owner, {**job, "status": "cancelled", "completedAt": utc_now(),
+                                "error": "This private beta account is inactive."}, job["status"])
+                            continue
                     running = {**job, "status": "running", "startedAt": utc_now()}
                     if not await self.save(owner, running, "queued"):
                         continue

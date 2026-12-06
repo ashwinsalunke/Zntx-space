@@ -1,4 +1,5 @@
 import "./env.js";
+import "./beta-runtime.js";
 import express from "express";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -30,6 +31,7 @@ import { createDockingRouter } from "./docking.js";
 import { createProjectWriter } from "./project-context.js";
 import { createScientificRouter } from "./scientific/router.js";
 import { timingSafeEqual } from "node:crypto";
+import { betaOwnerScope } from "./beta-egress.js";
 const writeProjectRecord = createProjectWriter({ getRecord, putRecord });
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const app = express();
@@ -49,6 +51,7 @@ if (privateCompatibility) {
   app.use(["/api", "/_private"], authenticatePrivate);
   app.use("/_private", express.json({ limit: "16kb", inflate: false }));
 }
+if (process.env.SCRAPETX_BETA_ENABLED === "1") app.use(betaOwnerScope);
 app.use(express.json({ limit: "2mb" }));
 app.use((req, res, next) => {
   res.set({
@@ -114,6 +117,9 @@ app.get("/api/health", (req, res) =>
     ],
   }),
 );
+if (process.env.SCRAPETX_BETA_ENABLED !== "1") {
+  app.get("/api/beta/session", (_req, res) => res.json({ enabled: false, account: null }));
+}
 app.get("/api/config", (req, res) =>
   res.json({
     storage: storageInfo.provider,

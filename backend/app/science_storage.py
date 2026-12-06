@@ -42,7 +42,7 @@ class ScientificRest:
     """The server-only PostgREST interface used by scientific jobs and pgvector."""
 
     def __init__(self, value, key, client):
-        self.base = origin(value, private_hosts=LOOPBACK, public_https=True)
+        self.base = origin(value, private_hosts=LOOPBACK | {"kong"}, public_https=True)
         if not self.base or not SECRET.fullmatch(key):
             raise ValueError("Configure the scientific Supabase URL and server-only secret key.")
         self.key = key

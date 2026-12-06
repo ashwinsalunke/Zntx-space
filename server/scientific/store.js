@@ -89,7 +89,7 @@ function sqliteOperations(directory) {
 
 export function createScienceRest({ url, key, fetchImpl = globalThis.fetch }) {
   const base = new URL(url);
-  const localHttp = base.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(base.hostname);
+  const localHttp = base.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]", "kong"].includes(base.hostname);
   if ((!localHttp && base.protocol !== "https:") || base.username || base.password || base.pathname !== "/" || base.search || base.hash
       || !/^sb_secret_[A-Za-z0-9_-]{16,}$/.test(key)) {
     throw scienceFailure("Configure the scientific Supabase URL and a server-only secret key.", 503);

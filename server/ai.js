@@ -162,7 +162,8 @@ export function aiConfig(env = process.env) {
       "The private alternate AI connection is not supported by the selected adapter.";
   const missing = [];
   if (!model) missing.push("AI_MODEL");
-  if (!apiKey && !local) missing.push("AI_API_KEY");
+  const brokered = env.SCRAPETX_BETA_ENABLED === "1" && env.SCRAPETX_BETA_AI_ENABLED === "1" && !!env.SCRAPETX_PYTHON_URL;
+  if (!apiKey && !local && !brokered) missing.push("AI_API_KEY");
   return {
     configured: !error && missing.length === 0,
     endpoint,

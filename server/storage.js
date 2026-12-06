@@ -17,7 +17,8 @@ const collections = new Set([
   "agents",
 ]);
 const cloudUrl = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-const cloudKey = process.env.SUPABASE_PUBLISHABLE_KEY || "";
+const serverOnly = process.env.SCRAPETX_BETA_ENABLED === "1";
+const cloudKey = (serverOnly ? process.env.SCIENTIFIC_SUPABASE_SECRET_KEY : process.env.SUPABASE_PUBLISHABLE_KEY) || "";
 export const storageInfo = {
   provider: cloudUrl && cloudKey ? "Supabase" : "Local SQLite",
   cloud: !!(cloudUrl && cloudKey),
@@ -67,7 +68,7 @@ function validate(collection, id, data) {
       { status: 400 },
     );
 }
-const cloud = createCloudStorage({url:cloudUrl,key:cloudKey});
+const cloud = createCloudStorage({url:cloudUrl,key:cloudKey,serverOnly});
 const hash = (token) => createHash("sha256").update(token).digest("hex");
 export async function listRecords(token, collection) {
   validate(collection);

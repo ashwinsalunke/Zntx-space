@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { createHash } from 'node:crypto';
 
 const failure = (message, code, status = 503, retryable = false) => Object.assign(new Error(message), {code,status,retryable});
 export function cloudStorageError(status, providerCode = '') {
@@ -12,10 +13,21 @@ export function cloudStorageError(status, providerCode = '') {
 
 // Every operation here is idempotent: reads, deterministic filtered deletes,
 // and record upserts with identical bodies. Do not use this for append-only POSTs.
-export function createCloudStorage({url,key,fetchImpl=globalThis.fetch,timeoutMs=18000,retryDelayMs=350,wait=delay} = {}) {
+export function createCloudStorage({url,key,serverOnly=false,fetchImpl=globalThis.fetch,timeoutMs=18000,retryDelayMs=350,wait=delay} = {}) {
   return async function cloud(token,method,query,body) {
     const signal=AbortSignal.timeout(timeoutMs);
-    const options={method,headers:{apikey:key,'X-Workspace-Token':token,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=representation'},body:body ? JSON.stringify(body):undefined,signal};
+    const headers={apikey:key,'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=representation'};
+    if (serverOnly) {
+      const owner=createHash('sha256').update(token).digest('hex');
+      if (!key.startsWith('sb_secret_')) headers.Authorization='Bearer '+key;
+      if (method==='POST') body={...body,workspace_hash:owner};
+      else {
+        const scoped=new URLSearchParams(query);
+        scoped.set('workspace_hash','eq.'+owner);
+        query=scoped;
+      }
+    } else headers['X-Workspace-Token']=token;
+    const options={method,headers,body:body ? JSON.stringify(body):undefined,signal};
     for(let attempt=0;attempt<3;attempt++) {
       let response;
       try { response=await fetchImpl(`${url}/rest/v1/zntx_records?${query}`,options); }

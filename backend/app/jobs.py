@@ -15,6 +15,7 @@ import httpx
 
 from .core import APIError, compact_json, js_length, sha256, utc_now
 from .science_storage import MAX_JOBS, MAX_WORKSPACE_JOBS, ScientificJobs
+from .beta.gate import OWNER
 
 LOGGER = logging.getLogger("scrapetx.jobs")
 ACTIVE = {"queued", "running"}
@@ -122,7 +123,7 @@ class LostLease(Exception):
 
 class JobRunner:
     def __init__(self, settings, store: ScientificJobs, execute, *, native, kind=None, concurrency=2, deadline=120,
-                 delegate_ready=None, publish_graph=None, checkpointed=False):
+                 delegate_ready=None, publish_graph=None, checkpointed=False, beta=None):
         self.jobs = store
         self.directory = settings.scientific_directory
         self.execute = execute
@@ -137,7 +138,8 @@ class JobRunner:
         self.polling = None
         self.stopping = False
         self.changed = asyncio.Event()
-        self.admission = asyncio.Lock()
+        self.admission = beta.job_admission if beta else asyncio.Lock()
+        self.beta = beta
         self.pending_admissions = 0
 
     def start(self):
@@ -182,6 +184,8 @@ class JobRunner:
             if existing:
                 return existing, True
             capacity(await self.jobs.usage(), owner, row["input_bytes"], True)
+            if self.beta:
+                await self.beta.science_capacity(owner)
             if files is not None:
                 await asyncio.to_thread(source_bundle, self.directory, row, files)
             saved = await self.jobs.create(row)
@@ -222,6 +226,8 @@ class JobRunner:
                 if row["status"] not in RETRYABLE or row["attempt"] >= 3:
                     raise APIError(409, "This scientific job cannot be retried.")
                 capacity(await self.jobs.usage(), owner, 0, False)
+                if self.beta:
+                    await self.beta.science_capacity(owner)
                 saved = await self.jobs.patch(row, {"status": "queued", "stage": "Waiting to retry", "progress": 0, "error": None})
                 if saved:
                     self.changed.set()
@@ -317,8 +323,18 @@ class JobRunner:
         async def checkpoint(state):
             await change({"checkpoint": state})
 
-        run = asyncio.create_task(self.execute(claim, progress, usage, checkpoint) if self.checkpointed
-                                  else self.execute(claim, progress, usage))
+        async def execute():
+            mark = OWNER.set(owner)
+            try:
+                if self.beta:
+                    await self.beta.require_owner(owner)
+                if self.checkpointed:
+                    return await self.execute(claim, progress, usage, checkpoint)
+                return await self.execute(claim, progress, usage)
+            finally:
+                OWNER.reset(mark)
+
+        run = asyncio.create_task(execute())
         watch = asyncio.create_task(monitor())
         error = None
         try:

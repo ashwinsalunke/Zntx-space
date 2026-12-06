@@ -75,14 +75,24 @@ def cloud_error(status, code=""):
 
 
 class PostgrestWorkspace:
-    def __init__(self, url, key, client):
+    def __init__(self, url, key, client, *, server_only=False):
         self.url = url + "/rest/v1/zntx_records"
         self.key = key
         self.client = client
+        self.server_only = server_only
 
     async def query(self, token, method, filters, data=None):
         headers = {"apikey": self.key, "X-Workspace-Token": token,
                    "Prefer": "resolution=merge-duplicates,return=representation", "Content-Type": "application/json"}
+        if self.server_only:
+            owner = sha256(token)
+            headers.pop("X-Workspace-Token")
+            if not self.key.startswith("sb_secret_"):
+                headers["Authorization"] = "Bearer " + self.key
+            if method == "POST":
+                data = {**data, "workspace_hash": owner}
+            else:
+                filters = {**filters, "workspace_hash": "eq." + owner}
         try:
             async with asyncio.timeout(18):
                 for attempt in range(3):

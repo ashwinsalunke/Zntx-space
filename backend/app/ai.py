@@ -260,12 +260,13 @@ def usage_estimate(kind, env, payload=None, input_bytes=None, success=True):
 
 
 class AIProvider:
-    def __init__(self, env, client, retry_delay=.6):
+    def __init__(self, env, client, retry_delay=.6, *, beta=None):
         self.config = AIConfig.load(env)
         self.env = env
         self.client = client
         self.slots = asyncio.Semaphore(5)
         self.retry_delay = retry_delay
+        self.beta = beta
 
     async def call(self, operation, payload):
         config = self.config
@@ -311,6 +312,10 @@ class AIProvider:
 
     async def send(self, endpoint, body, native):
         began = time.monotonic()
+        account = None
+        if self.beta:
+            account = await self.beta.require_owner()
+            await self.beta.store.charge(account, {"geminiDaily": 1})
         config = self.config
         headers = {"Content-Type": "application/json", "Accept": "application/json"}
         if config.api_key:
@@ -333,6 +338,8 @@ class AIProvider:
                 return 502, b"", "invalid"
             usage = usage_estimate("embedding" if endpoint.endswith(":batchEmbedContents") else "generation", self.env,
                                    parsed if isinstance(parsed, dict) else None)
+            if account:
+                await self.beta.store.record_model(account, usage)
             LOGGER.info("provider_complete status=%d ms=%.1f input_tokens=%s output_tokens=%s", wire.status_code,
                         (time.monotonic() - began) * 1000, usage["inputTokens"], usage["outputTokens"])
             return wire.status_code, bytes(result), ""

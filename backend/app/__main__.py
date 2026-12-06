@@ -12,6 +12,7 @@ if __name__ == "__main__":
         # The application lifespan owns the persistent scientific and docking queues.
         workers=1,
         access_log=False,
+        limit_concurrency=48 if settings.get("SCRAPETX_BETA_ENABLED") == "1" else None,
         proxy_headers=settings.get("TRUST_PROXY") == "1",
         forwarded_allow_ips=settings.get("FORWARDED_ALLOW_IPS", "127.0.0.1"),
     )

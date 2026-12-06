@@ -37,7 +37,7 @@ class PreparedJob(BaseModel):
 
 
 class ScienceAPI:
-    def __init__(self, settings, client, private, ai):
+    def __init__(self, settings, client, private, ai, *, beta=None):
         self.legacy = settings.legacy_origin
         self.key = settings.token
         self.token = settings.values.get("SCIENTIFIC_SERVICE_TOKEN", "")
@@ -48,10 +48,12 @@ class ScienceAPI:
             self.base = ""
         self.private, self.client, self.ai = private, client, ai
         self.store = ScientificJobs(settings, client)
+        self.beta = beta
         self.native = settings.values.get("SCRAPETX_PYTHON_SCIENCE") == "1"
         self.runner = JobRunner(settings, self.store, self.run_job, native=bool(self.base),
                                 kind=None if self.native else "molecule", concurrency=2 if self.native else 1,
-                                delegate_ready=self.delegate_ready, publish_graph=self.publish_graph if self.native else None)
+                                delegate_ready=self.delegate_ready, publish_graph=self.publish_graph if self.native else None,
+                                beta=beta)
         self.knowledge_graph = GraphService(self) if self.native else None
 
     @property
@@ -135,6 +137,8 @@ class ScienceAPI:
             return await self.knowledge_graph.run(row, progress, usage)
         packet = {key: row[key] for key in ("workspace_hash", "id", "attempt", "revision")}
         headers = {"X-Scrapetx-Internal": self.key}
+        if self.beta:
+            headers["X-Scrapetx-Workspace-Hash"] = row["workspace_hash"]
         async with self.private.stream("POST", self.legacy + "/_private/scientific/execute", headers=headers, json=packet,
                                        timeout=httpx.Timeout(120, connect=3), follow_redirects=False) as response:
             if not response.is_success or not response.headers.get("content-type", "").startswith("application/x-ndjson"):
