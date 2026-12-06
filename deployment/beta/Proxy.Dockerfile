@@ -7,7 +7,10 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.7 \
     && xcaddy build v2.11.9 --output /usr/bin/caddy \
        --replace golang.org/x/net=golang.org/x/net@v0.62.0 \
-       --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2
+       --replace github.com/klauspost/compress=github.com/klauspost/compress@v1.20.2 \
+       --replace github.com/smallstep/certificates=github.com/smallstep/certificates@v0.30.3-0.20261105213751-6d5a251fbe01 \
+       --replace github.com/smallstep/cli-utils=github.com/smallstep/cli-utils@v0.13.0 \
+       --replace github.com/go-jose/go-jose/v4=github.com/go-jose/go-jose/v4@v4.1.9
 
 FROM scratch
 COPY --from=patched /usr/bin/caddy /usr/bin/caddy

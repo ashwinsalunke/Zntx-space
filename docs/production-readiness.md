@@ -1,5 +1,7 @@
 # ScrapeTx production beta release gate
 
+This is the historical Phase 7.8 assessment at `90e46de`. The subsequent [Hostinger release verification](hostinger-release-verification.md) records the resolution of the Caddy high advisory and the latest release checks. Use the [Hostinger deployment runbook](hostinger-vps.md) for Ubuntu 24.04 and future updates.
+
 Phase 7.8 prepares an invite-only, single-host Linux deployment. The current release is **blocked for remote invitations**. The patched edge still has a high-severity dependency advisory. Public HTTPS, hosted Supabase, and live SMTP checks remain open. Use public or synthetic research inputs in the beta.
 
 ## Container security

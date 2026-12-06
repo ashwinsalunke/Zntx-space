@@ -44,6 +44,8 @@ The invite-only Compose profile adds verified researcher accounts, administrator
 
 The [production beta release gate](docs/production-readiness.md) records deployment checks, container advisories, and recovery procedures.
 
+For Ubuntu 24.04 on Hostinger KVM, follow the [VPS deployment and update runbook](docs/hostinger-vps.md) and [release verification](docs/hostinger-release-verification.md).
+
 ## Research tools
 
 The home search offers 13 source shortcuts in a horizontal rail, with Show all to expand it. The tool selector opens Deep Research, a systematic screening project, an evidence report, or biomedical search. Recently saved sources link back to their originals. Recent search queries can be permanently deleted individually (including duplicate history entries), or cleared together, without deleting saved sources.

@@ -1,0 +1,10 @@
+# Apply after compose.private-beta.yaml with the fixed project scrapetx-beta.
+services:
+  edge:
+    image: scrapetx/edge:${SCRAPETX_RELEASE:?Set the reviewed Git commit}
+  backend:
+    image: scrapetx/backend:${SCRAPETX_RELEASE:?Set the reviewed Git commit}
+  legacy:
+    image: scrapetx/legacy:${SCRAPETX_RELEASE:?Set the reviewed Git commit}
+  scientific-service:
+    image: scrapetx/scientific-service:${SCRAPETX_RELEASE:?Set the reviewed Git commit}
