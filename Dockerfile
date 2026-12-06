@@ -10,7 +10,7 @@ WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=5180
 COPY package*.json ./
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libpam0g libpam-modules libpam-modules-bin libpam-runtime \
     && rm -rf /var/lib/apt/lists/*
 RUN npm ci --omit=dev && npm cache clean --force \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx

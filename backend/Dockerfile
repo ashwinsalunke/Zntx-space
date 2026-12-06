@@ -10,7 +10,7 @@ WORKDIR /app
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 NODE_ENV=production HOST=0.0.0.0 PORT=5180
 COPY backend/requirements.txt ./requirements.txt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libpam0g libpam-modules libpam-modules-bin libpam-runtime \
+    && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libpam0g libpam-modules libpam-modules-bin libpam-runtime \
     && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir -r requirements.txt \
     && python -m pip uninstall --yes pip
