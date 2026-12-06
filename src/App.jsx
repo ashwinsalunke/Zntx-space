@@ -89,6 +89,7 @@ import {
   Bot,
   Database,
   Microscope,
+  Compass,
 } from "lucide-react";
 import ErrorBoundary from "./ErrorBoundary.jsx";
 import BrandLogo from "./Brand.jsx";
@@ -102,6 +103,8 @@ import SearchRefinements, { SearchProcess } from "./SearchRefinements.jsx";
 import ResearchTable from "./ResearchTable.jsx";
 import SourceVerification, { PaperVerification } from "./SourceVerification.jsx";
 import { defaultResearchFilters, filterResearchPapers, normalizeResearchFilters } from "./research-filters.js";
+import { exitPractice, practiceRun } from "./workspace-scope.js";
+import "./beta-welcome.css";
 const PdfWorkspace = lazy(() => import("./PdfWorkspace.jsx"));
 const PharmaHub = lazy(() => import("./PharmaHub.jsx"));
 const DockingWorkspace = lazy(() => import("./DockingWorkspace.jsx"));
@@ -119,10 +122,12 @@ const AgentGallery = lazy(() => import("./AgentGallery.jsx"));
 const AutomationWorkspace = lazy(() => import("./AutomationWorkspace.jsx"));
 const ResearchWorkflow = lazy(() => import("./ResearchWorkflow.jsx"));
 const ScientificReport = lazy(() => import("./ScientificReport.jsx"));
+const BetaWelcome = lazy(() => import("./BetaWelcome.jsx"));
 import { AppContext as Ctx, useApp } from "./app-context.js";
 export { useApp } from "./app-context.js";
 const navigation = [
   ["/", Home, "Home"],
+  ["/getting-started", Compass, "Getting started"],
   ["/research-workflow", FileText, "Start Research"],
   ["/library", Library, "My Library"],
   ["/docking", Atom, "Molecular Docking"],
@@ -212,6 +217,7 @@ export function Modal({ title, children, onClose, wide = false }) {
   );
 }
 export default function App() {
+  const [practice] = useState(practiceRun);
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("zntx-collapsed") === "true",
   );
@@ -373,7 +379,7 @@ export default function App() {
           <div className="sidebar-scroll" ref={sidebarScroll}>
             <div className="sidebar-highlight" ref={sidebarIndicator} aria-hidden="true" hidden />
             <nav aria-label="Research tools">
-            {navigation.filter(([path]) => ["/", "/research-workflow", "/library", "/search", "/chat", "/projects", "/scientific-report", "/pharma", "/docking", "/concepts"].includes(path)).map(([path, Icon, label]) => (
+            {navigation.filter(([path]) => ["/", "/getting-started", "/research-workflow", "/library", "/search", "/chat", "/projects", "/scientific-report", "/pharma", "/docking", "/concepts"].includes(path)).map(([path, Icon, label]) => (
               <NavLink end={path === "/"} key={path} to={path} title={label} className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
                 <Icon size={17} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span>
               </NavLink>
@@ -443,6 +449,10 @@ export default function App() {
               <button className="workspace-avatar" aria-label="Workspace information" onClick={() => setStatus(true)}>S</button>
             </div>
           </header>
+          {practice && <aside className="beta-practice-banner" aria-label="Practice workspace">
+            <div><strong>Practice workspace</strong><p>Research use only. Use public or synthetic data. <Link to="/getting-started">Practice guide</Link></p></div>
+            <button type="button" className="btn" onClick={() => { exitPractice(); window.location.assign("/getting-started"); }}>Return to my workspace</button>
+          </aside>}
           <ErrorBoundary key={location.pathname}><Suspense
             fallback={
               <div className="empty" role="status">
@@ -457,6 +467,7 @@ export default function App() {
                 element={<HomeWorkspace key={location.state?.reset || "home"} />}
               />
               <Route path="/search" element={<ResearchPage />} />
+              <Route path="/getting-started" element={<BetaWelcome />} />
               <Route path="/pharma" element={<PharmaHub />} />
               <Route path="/docking" element={<DockingWorkspace />} />
               <Route path="/verification" element={<SourceVerification />} />
@@ -464,7 +475,10 @@ export default function App() {
               <Route path="/projects/screening" element={<ResearchProjects />} />
               <Route path="/research-workflow" element={<ResearchWorkflow />} />
               <Route path="/scientific-report" element={<ScientificReport />} />
-              <Route path="/integrations" element={<Integrations />} />
+              <Route path="/integrations" element={practice ? <section className="page">
+                <h1>Integrations</h1><p>Use your main workspace to connect accounts. Practice projects use the supplied data.</p>
+                <Link className="btn" to="/getting-started">Back to practice</Link>
+              </section> : <Integrations />} />
               <Route path="/chat" element={<ResearchChat key={location.pathname + location.search} />} />
               <Route path="/chat/:id" element={<ResearchChat key={location.pathname} />} />
               <Route path="/library" element={<LibraryWorkspace />} />
@@ -565,9 +579,10 @@ export default function App() {
                   Verify generated claims against the original papers.
                 </span>
               </div>
-              <Button primary onClick={() => setHelp(false)}>
-                Start exploring <ArrowRight size={15} />
-              </Button>
+              <div className="inline-actions">
+                <Link className="btn primary" to="/getting-started" onClick={() => setHelp(false)}>Getting started <ArrowRight size={15} /></Link>
+                <Link className="btn" to="/getting-started#beta-feedback" onClick={() => setHelp(false)}>Give beta feedback</Link>
+              </div>
             </div>
           </Modal>
         )}
@@ -1269,6 +1284,25 @@ function PaperDetail({ paper: p, onClose }) {
   const [style, setStyle] = useState("APA");
   const [fullText, setFullText] = useState(null);
   const [reading, setReading] = useState(false);
+  const [readingError, setReadingError] = useState("");
+  const sourceRequest = useRef(null);
+  useEffect(() => () => sourceRequest.current?.abort(), []);
+  async function readFullText() {
+    const controller = new AbortController();
+    sourceRequest.current = controller;
+    setReading(true);
+    setReadingError("");
+    try {
+      const result = await api("/api/discovery/fulltext?pmcid=" + encodeURIComponent(p.pmcid), {
+        signal: controller.signal,
+      });
+      if (!controller.signal.aborted) setFullText(result);
+    } catch (error) {
+      if (!controller.signal.aborted) setReadingError(error.message);
+    } finally {
+      if (sourceRequest.current === controller && !controller.signal.aborted) setReading(false);
+    }
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(citation(p, style));
@@ -1308,31 +1342,24 @@ function PaperDetail({ paper: p, onClose }) {
             <Button
               disabled={reading}
               icon={BookOpen}
-              onClick={async () => {
-                setReading(true);
-                try {
-                  setFullText(
-                    await api(
-                      "/api/discovery/fulltext?pmcid=" +
-                        encodeURIComponent(p.pmcid),
-                    ),
-                  );
-                } catch (e) {
-                  notify(e.message, true);
-                } finally {
-                  setReading(false);
-                }
-              }}
+              onClick={readFullText}
             >
               {reading ? "Loading text…" : "Read open full text"}
             </Button>
           )}
+          {reading && <Button onClick={() => { sourceRequest.current?.abort(); setReading(false); }}>Cancel retrieval</Button>}
           {p.pmcid && (
             <Link className="btn" to={"/scientific-report?" + new URLSearchParams({ pmcid: p.pmcid })} onClick={onClose}>
               <Microscope size={15} aria-hidden="true" /> Extract structured data
             </Link>
           )}
         </div>
+        {readingError && <div className="notice" role="alert">
+          <div><p>{readingError} You can continue with the abstract below.</p>
+            {/^PMC\d{1,12}$/i.test(p.pmcid) && <a href={"https://pmc.ncbi.nlm.nih.gov/articles/" + p.pmcid.toUpperCase() + "/"}
+              target="_blank" rel="noreferrer">Open PubMed Central record <ExternalLink size={12} aria-hidden="true" /></a>}
+          </div>
+        </div>}
         <PaperVerification paper={p} />
         <h3>Abstract</h3>
         <p className="abstract-full">
@@ -1351,6 +1378,7 @@ function PaperDetail({ paper: p, onClose }) {
               </Button>
             </div>
             <p className="small muted">
+              {fullText.retrieval?.source && <>Retrieved from {fullText.retrieval.source}.{" "}</>}
               {fullText.license?.text ||
                 "Check the original source for reuse terms."}{" "}
               <a href={fullText.sourceUrl} target="_blank" rel="noreferrer">

@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolQuestions } from "./tool-examples.js";
 import React, { useEffect, useState } from "react";
@@ -54,7 +55,7 @@ export default function SourcePdfReader() {
           signal: controller.signal,
           headers: {
             "X-Workspace-Token":
-              localStorage.getItem("zntx-workspace-token") || "",
+              getWorkspaceToken() || "",
           },
         });
         if (!response.ok) {

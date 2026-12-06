@@ -1,13 +1,4 @@
-function workspaceToken() {
-  let token = localStorage.getItem("zntx-workspace-token");
-  if (!/^[a-f0-9]{64}$/.test(token || "")) {
-    token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (value) =>
-      value.toString(16).padStart(2, "0"),
-    ).join("");
-    localStorage.setItem("zntx-workspace-token", token);
-  }
-  return token;
-}
+import { requireWorkspaceToken } from "./workspace-scope.js";
 
 export async function exportFile(kind, payload, { signal } = {}) {
   if (!["document", "slides"].includes(kind))
@@ -16,7 +7,7 @@ export async function exportFile(kind, payload, { signal } = {}) {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "X-Workspace-Token": workspaceToken(),
+      "X-Workspace-Token": requireWorkspaceToken(),
     },
     body: JSON.stringify(payload),
     signal,

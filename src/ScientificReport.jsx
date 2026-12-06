@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState } from "react";
+import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, ArrowRight, Check, Clock, FileText, FlaskConical, LoaderCircle, Microscope, RefreshCw, Upload, X } from "lucide-react";
 import { useApp } from "./app-context.js";
@@ -23,25 +23,31 @@ function SourceForm({ pmcid, projectId, ready, onCreated }) {
   const [authorized, setAuthorized] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const request = useRef(null);
+  const validId = /^PMC\d{1,12}$/i.test(identifier.trim());
+  useEffect(() => () => request.current?.abort(), []);
   async function submit(event) {
     event.preventDefault();
+    const controller = new AbortController();
+    request.current = controller;
     setBusy(true);
     setError("");
     try {
       const result = source === "pmc"
-        ? await post("/api/scientific/documents", projectId, { pmcid: identifier.trim() })
-        : await submitScientificFiles(files, projectId);
-      onCreated(result);
+        ? await api("/api/scientific/documents", { projectId, method: "POST", body: JSON.stringify({ pmcid: identifier.trim() }),
+          signal: controller.signal })
+        : await submitScientificFiles(files, projectId, controller.signal);
+      if (!controller.signal.aborted) onCreated(result);
     } catch (failure) {
-      setError(failure.message);
+      if (!controller.signal.aborted) setError(failure.message);
     } finally {
-      setBusy(false);
+      if (request.current === controller && !controller.signal.aborted) setBusy(false);
     }
   }
   return (
     <form className="science-card science-form" onSubmit={submit}>
       <h2><FileText size={19} aria-hidden="true" /> Add a source</h2>
-      <fieldset className="science-source-options">
+      <fieldset className="science-source-options" disabled={busy}>
         <legend className="sr-only">Source type</legend>
         <label><input type="radio" name="science-source" checked={source === "file"} onChange={() => { setSource("file"); setError(""); }} /> Files</label>
         <label><input type="radio" name="science-source" checked={source === "pmc"} onChange={() => { setSource("pmc"); setError(""); }} /> Open-access JATS</label>
@@ -59,14 +65,27 @@ function SourceForm({ pmcid, projectId, ready, onCreated }) {
           I have permission to process and store these files in this workspace.
         </label>
       </> : <label className="field-label">PMC identifier
-        <input value={identifier} maxLength={16} placeholder="PMC7110002" onChange={event => setIdentifier(event.target.value)} />
-        <small className="science-hint">Retrieves open-access article XML from Europe PMC. If it is unavailable, choose Files to upload an authorized XML or PDF.</small>
+        <input value={identifier} disabled={busy} maxLength={16} placeholder="PMC7110002" onChange={event => setIdentifier(event.target.value)} />
+        <small className="science-hint">Looks up reusable full text in Europe PMC. On a connection failure, the Python backend can try the PubMed Central open-access archive.</small>
       </label>}
-      {error && <p className="science-error" role="alert">{error}</p>}
-      <button className="btn primary" disabled={!ready || busy || (source === "pmc" ? !/^PMC\d{1,12}$/i.test(identifier.trim()) : !files.length || !authorized)}>
-        {busy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Upload size={16} aria-hidden="true" />}
-        {busy ? "Preparing source…" : "Process source"}
-      </button>
+      {error && <>
+        <p className="science-error" role="alert">{error}</p>
+        {source === "pmc" && validId && <div className="science-actions">
+          <a className="btn" href={"https://pmc.ncbi.nlm.nih.gov/articles/" + identifier.trim().toUpperCase() + "/"}
+            target="_blank" rel="noopener noreferrer">Open PubMed Central record</a>
+          <button type="button" className="btn" onClick={() => { setSource("file"); setError(""); }}>Upload authorized XML or PDF</button>
+        </div>}
+      </>}
+      <div className="science-actions">
+        <button className="btn primary" disabled={!ready || busy || (source === "pmc" ? !validId : !files.length || !authorized)}>
+          {busy ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Upload size={16} aria-hidden="true" />}
+          {busy ? "Preparing source…" : "Process source"}
+        </button>
+        {busy && source === "pmc" && <button type="button" className="btn" onClick={() => {
+          request.current?.abort();
+          setBusy(false);
+        }}>Cancel retrieval</button>}
+      </div>
     </form>
   );
 }

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<article xmlns:xlink="http://www.w3.org/1999/xlink">
+  <front>
+    <journal-meta><journal-title-group><journal-title>PLOS Medicine</journal-title></journal-title-group></journal-meta>
+    <article-meta>
+      <article-id pub-id-type="doi">10.1371/journal.pmed.1003583</article-id>
+      <article-id pub-id-type="pmid">33780438</article-id>
+      <title-group><article-title>The PRISMA 2020 statement: An updated guideline for reporting systematic reviews</article-title></title-group>
+      <contrib-group><contrib contrib-type="author"><name><surname>Page</surname><given-names>Matthew J.</given-names></name></contrib></contrib-group>
+      <pub-date><year>2021</year></pub-date>
+      <permissions><copyright-statement>© 2021 Page et al. A short excerpt; markup adapted for the ScrapeTx practice project.</copyright-statement><license xlink:href="https://creativecommons.org/licenses/by/4.0/"><license-p>Creative Commons Attribution 4.0 International.</license-p></license></permissions>
+    </article-meta>
+  </front>
+  <body>
+    <sec id="prisma-2020-checklist"><title>The PRISMA 2020 checklist (excerpt)</title>
+      <p>The PRISMA 2020 checklist includes seven sections with 27 items, some of which include sub-items (Table 1).</p>
+    </sec>
+  </body>
+</article>

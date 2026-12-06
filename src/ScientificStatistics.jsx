@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import React, { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { BarChart3, Database, Download, FileText } from "lucide-react";
@@ -316,7 +317,7 @@ function StatisticalResult({ run, path, projectId }) {
     setExporting(true);
     try {
       const saved = await fetch(path + "/analyses/" + id + "/export", {
-        headers: { "X-Workspace-Token": localStorage.getItem("zntx-workspace-token") || "", "X-Research-Project": projectId },
+        headers: { "X-Workspace-Token": getWorkspaceToken() || "", "X-Research-Project": projectId },
       });
       if (!saved.ok) throw Error((await saved.json().catch(() => ({}))).error || "The analysis could not be exported.");
       download("scrapetx-statistics.zip", await saved.blob(), "application/zip");

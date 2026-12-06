@@ -1,3 +1,4 @@
+import { getWorkspaceToken, workspaceStorage } from "./workspace-scope.js";
 import { evidenceMetadata } from "../shared/claim-evidence.js";
 import { useProjectApi } from "./useProjectApi.js";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -159,7 +160,7 @@ function NotebookDocument({ id }) {
     [recovered, setRecovered] = useState(false);
   const recoveryKey =
     "scrapetx-notebook-recovery:" +
-    localStorage.getItem("zntx-workspace-token") +
+    getWorkspaceToken() +
     ":" +
     id;
   useEffect(() => {
@@ -174,7 +175,7 @@ function NotebookDocument({ id }) {
           );
         let recovery;
         try {
-          recovery = JSON.parse(localStorage.getItem(recoveryKey));
+          recovery = JSON.parse(workspaceStorage().getItem(recoveryKey));
         } catch {}
         if (
           recovery &&
@@ -216,7 +217,7 @@ function NotebookDocument({ id }) {
     setStatus("Unsaved changes");
     setError("");
     try {
-      localStorage.setItem(recoveryKey, JSON.stringify(next));
+      workspaceStorage().setItem(recoveryKey, JSON.stringify(next));
     } catch {
       /* Server autosave remains available if browser storage is full. */
     }
@@ -246,7 +247,7 @@ function NotebookDocument({ id }) {
           savedVersion.current = savingVersion;
           if (savingVersion === version.current) {
             try {
-              localStorage.removeItem(recoveryKey);
+              workspaceStorage().removeItem(recoveryKey);
             } catch {}
             if (mounted.current) {
               setStatus("Saved to your workspace");

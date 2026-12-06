@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import { useProjectApi } from "./useProjectApi.js";
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -43,7 +44,7 @@ const icons = {
   brain: Brain,
 };
 const scanCacheKey = () =>
-  "scrapetx-topic-scan:" + localStorage.getItem("zntx-workspace-token");
+  "scrapetx-topic-scan:" + getWorkspaceToken();
 function cachedScan(params) {
   try {
     const cached = JSON.parse(sessionStorage.getItem(scanCacheKey()));

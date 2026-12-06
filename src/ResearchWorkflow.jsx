@@ -1,3 +1,4 @@
+import { getWorkspaceToken, workspaceStorage } from "./workspace-scope.js";
 import { evidenceMetadata } from "../shared/claim-evidence.js";
 import { SearchActivity } from "./ClaimEvidence.jsx";
 import { useProjectApi } from "./useProjectApi.js";
@@ -77,10 +78,10 @@ const timeLabel = (value) =>
 // Keep writes ordered even when a saved workflow is unmounted and reopened.
 const workflowSaves = new Map();
 const recoveryKey = (id) =>
-  `scrapetx-workflow-recovery:${localStorage.getItem("zntx-workspace-token") || "pending"}:${id}`;
+  `scrapetx-workflow-recovery:${getWorkspaceToken() || "pending"}:${id}`;
 function cachedWorkflow(id) {
   try {
-    const value = JSON.parse(localStorage.getItem(recoveryKey(id)));
+    const value = JSON.parse(workspaceStorage().getItem(recoveryKey(id)));
     return value?.id === id &&
       value.version === 1 &&
       Array.isArray(value.sources) &&
@@ -94,7 +95,7 @@ function cachedWorkflow(id) {
 }
 function cacheWorkflow(value) {
   try {
-    localStorage.setItem(recoveryKey(value.id), JSON.stringify(value));
+    workspaceStorage().setItem(recoveryKey(value.id), JSON.stringify(value));
   } catch {
     /* Server saving remains available when browser storage is full. */
   }
@@ -206,7 +207,7 @@ export default function ResearchWorkflow({ presentation = false }) {
             JSON.stringify(cachedWorkflow(snapshot.id)) ===
             JSON.stringify(snapshot)
           )
-            localStorage.removeItem(recoveryKey(snapshot.id));
+            workspaceStorage().removeItem(recoveryKey(snapshot.id));
         } catch {
           /* Keep the saved workspace usable without browser cache access. */
         }

@@ -1,15 +1,10 @@
 import { csvCell } from "../shared/csv.js";
+import { getWorkspaceToken, requireWorkspaceToken, workspaceStorage } from "./workspace-scope.js";
 
-export function activeProjectKey() { return 'scrapetx-project:' + (localStorage.getItem('zntx-workspace-token') || ''); }
-export function getActiveProjectId() { return localStorage.getItem(activeProjectKey()) || ''; }
+export function activeProjectKey() { return 'scrapetx-project:' + getWorkspaceToken(); }
+export function getActiveProjectId() { return workspaceStorage().getItem(activeProjectKey()) || ''; }
 export async function api(url, options = {}) {
-  let token = localStorage.getItem("zntx-workspace-token");
-  if (!/^[a-f0-9]{64}$/.test(token || "")) {
-    token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (n) =>
-      n.toString(16).padStart(2, "0"),
-    ).join("");
-    localStorage.setItem("zntx-workspace-token", token);
-  }
+  const token = requireWorkspaceToken();
   const projectId = options.projectId === undefined ? getActiveProjectId() : options.projectId;
   const response = await fetch(url, {
     ...options,

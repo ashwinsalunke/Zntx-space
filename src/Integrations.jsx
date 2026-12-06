@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolQuestions } from "./tool-examples.js";
 import React, { useEffect, useState } from "react";
@@ -188,7 +189,7 @@ export default function Integrations() {
               onClick={async () => {
                 try {
                   await navigator.clipboard.writeText(
-                    localStorage.getItem("zntx-workspace-token") || "",
+                    getWorkspaceToken() || "",
                   );
                   notify("Workspace key copied. Keep it private.");
                 } catch {
@@ -285,7 +286,7 @@ export default function Integrations() {
             onClick={async () => {
               try {
                 const value =
-                  localStorage.getItem("zntx-workspace-token") || "";
+                  getWorkspaceToken() || "";
                 const digest = await crypto.subtle.digest(
                   "SHA-256",
                   new TextEncoder().encode(value),

@@ -1,7 +1,8 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import { useEffect, useState } from "react";
 import { api, download } from "./lib.js";
 
-export const labSession = () => "scrapetx-lab-session:" + localStorage.getItem("zntx-workspace-token");
+export const labSession = () => "scrapetx-lab-session:" + getWorkspaceToken();
 export const labRoute = project => "/api/lab/projects/" + encodeURIComponent(project);
 
 export function labLocation(project, options = {}) {
@@ -39,7 +40,7 @@ export async function labAsset(path, projectId, key, signal) {
   const response = await fetch(path, {
     signal,
     headers: {
-      "X-Workspace-Token": localStorage.getItem("zntx-workspace-token") || "",
+      "X-Workspace-Token": getWorkspaceToken() || "",
       "X-Research-Project": projectId,
       ...(key && { "X-Lab-Token": key }),
     },

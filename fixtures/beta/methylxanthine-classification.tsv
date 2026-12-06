@@ -1,0 +1,3 @@
+subject_type	subject	subject_id	relation	object_type	object	object_id	polarity	category	evidence	source_url
+compound	Caffeine	inchi:RYYVLZVUVIJVGH-UHFFFAOYSA-N	chemical-class	class	Methylxanthines	record:methylxanthines	supports	externally-curated	Figure 1 in Monteiro et al. shows caffeine among the naturally occurring methylxanthines.	https://pmc.ncbi.nlm.nih.gov/articles/PMC6273298/#molecules-21-00974-f001
+compound	Theobromine	inchi:YAPQBXQYLJRXSA-UHFFFAOYSA-N	chemical-class	class	Methylxanthines	record:methylxanthines	supports	externally-curated	Figure 1 in Monteiro et al. shows theobromine among the naturally occurring methylxanthines.	https://pmc.ncbi.nlm.nih.gov/articles/PMC6273298/#molecules-21-00974-f001

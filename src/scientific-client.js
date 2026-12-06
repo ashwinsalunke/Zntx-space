@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import { useEffect, useState } from "react";
 import { api } from "./lib.js";
 import { SCIENCE_FILE_BYTES, SCIENCE_MAX_FILES, SCIENCE_UPLOAD_TYPE } from "../shared/scientific-data.js";
@@ -12,7 +13,7 @@ export function scienceFilePath(id, file) {
 
 export async function scienceFile(id, file, signal) {
   const response = await fetch(scienceFilePath(id, file), {
-    signal, headers: { "X-Workspace-Token": localStorage.getItem("zntx-workspace-token") || "" },
+    signal, headers: { "X-Workspace-Token": getWorkspaceToken() || "" },
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -28,11 +29,11 @@ const readData = file => new Promise((resolve, reject) => {
   reader.readAsDataURL(file);
 });
 
-export async function submitScientificFiles(files, projectId) {
+export async function submitScientificFiles(files, projectId, signal) {
   if (!files.length || files.length > SCIENCE_MAX_FILES || files.reduce((sum, file) => sum + file.size, 0) > SCIENCE_FILE_BYTES)
     throw Error("Choose up to eight files with a combined size of 8 MiB or less.");
   return api("/api/scientific/documents", {
-    projectId, method: "POST", headers: { "Content-Type": SCIENCE_UPLOAD_TYPE },
+    projectId, method: "POST", signal, headers: { "Content-Type": SCIENCE_UPLOAD_TYPE },
     body: JSON.stringify({ authorized: true, files: await Promise.all(files.map(readData)) }),
   });
 }

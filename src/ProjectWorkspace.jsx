@@ -8,6 +8,7 @@ import { api, activeProjectKey, getActiveProjectId, sourceUrl } from './lib.js';
 import { isResearchProject, belongsToProject, projectSection, projectSections, projectToolPath } from '../shared/project-workspace.js';
 import { pdfReaderLink } from './SourcePdfReader.jsx';
 import { labLocation } from './laboratory-client.js';
+import { workspaceStorage } from './workspace-scope.js';
 import './project-workspace.css';
 
 const LaboratoryWorkspace = lazy(() => import('./LaboratoryWorkspace.jsx'));
@@ -25,7 +26,7 @@ export function useProjectWorkspace(navigate) {
   }, []);
   useEffect(() => { refreshProjects(); window.addEventListener('project-records-changed', refreshProjects); return () => window.removeEventListener('project-records-changed', refreshProjects); }, [refreshProjects]);
   function selectProject(id, keepView = false) {
-    localStorage.setItem(activeProjectKey(), id); setActiveId(id);
+    workspaceStorage().setItem(activeProjectKey(), id); setActiveId(id);
     if (!keepView) navigate('/projects');
   }
   async function createProject(title, question) {

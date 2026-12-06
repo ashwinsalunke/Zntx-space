@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import PromptSuggestions from "./PromptSuggestions.jsx";
 import { toolQuestions } from "./tool-examples.js";
 import React, { lazy, Suspense, useEffect, useRef, useState } from "react";
@@ -149,7 +150,7 @@ export default function DockingWorkspace() {
       {
         headers: {
           "X-Workspace-Token":
-            localStorage.getItem("zntx-workspace-token") || "",
+            getWorkspaceToken() || "",
         },
         signal,
       },

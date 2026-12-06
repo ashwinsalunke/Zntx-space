@@ -1,3 +1,4 @@
+import { getWorkspaceToken } from "./workspace-scope.js";
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight, Download, FileText, GitBranch, RefreshCw } from "lucide-react";
@@ -198,7 +199,7 @@ function GraphVersion({ path, projectId, inspect, initialEntity = "", initialSna
     try {
       const filters = new URLSearchParams({ format, ...(snapshotId && { snapshot: snapshotId }) });
       const response = await fetch(path + "/export?" + filters, { headers: {
-        "X-Workspace-Token": localStorage.getItem("zntx-workspace-token") || "", "X-Research-Project": projectId,
+        "X-Workspace-Token": getWorkspaceToken() || "", "X-Research-Project": projectId,
       } });
       if (!response.ok) throw Error((await response.json().catch(() => ({}))).error || "Could not export this graph.");
       download("scrapetx-knowledge-graph." + format, await response.blob(), response.headers.get("content-type"));
